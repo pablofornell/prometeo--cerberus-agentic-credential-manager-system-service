@@ -26,6 +26,7 @@ yanked = "deny"
 # `.cargo/audit.toml`.
 ignore = [
     { id = "RUSTSEC-2026-0459", reason = "sqlx 0.9.0 caps libsqlite3-sys below the fixed 0.39; mitigated, see comment" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 AVX-512 backend is compiled only on nightly; the toolchain is stable. See .cargo/audit.toml" },
 ]
 
 [licenses]

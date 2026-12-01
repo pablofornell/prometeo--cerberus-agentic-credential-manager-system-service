@@ -38,3 +38,4 @@ dist/
 
 # Browser automation scratch output
 .playwright-cli/
+.dccs/

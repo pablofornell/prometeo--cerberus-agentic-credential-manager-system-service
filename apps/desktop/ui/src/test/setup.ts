@@ -28,5 +28,14 @@ afterEach(() => {
   alertsStore.set({ massRead: [], integrity: [], headerMismatch: false });
 });
 
+// The vmThreads pool (vite.config.ts) gives each file a jsdom realm whose `crypto` has no `subtle`. The TOTP code and
+// its tests need Web Crypto, so take Node's implementation, as the browser and the Tauri webview have their own.
+// The UI has no Node types, so the module name is a variable and the import is typed by hand.
+if (!globalThis.crypto?.subtle) {
+  const nodeCrypto = "node:crypto";
+  const { webcrypto } = (await import(/* @vite-ignore */ nodeCrypto)) as { webcrypto: Crypto };
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+}
+
 // jsdom has no canvas. axe tries it for colour contrast and logs a warning; contrast is checked on the tokens (docs/ux/check-contrast.mjs).
 HTMLCanvasElement.prototype.getContext = () => null;
