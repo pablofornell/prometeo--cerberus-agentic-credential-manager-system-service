@@ -18,7 +18,7 @@ path = "src/lib.rs"
 [dependencies]
 cerberus-admin.workspace = true
 cerberus-client.workspace = true
-cerberus-api = { path = "../../../crates/cerberus-api", version = "0.5.0" }
+cerberus-api = { path = "../../../crates/cerberus-api", version = "0.6.0" }
 cerberus-core.workspace = true
 cerberus-mcp.workspace = true
 cerberus-crypto.workspace = true
@@ -63,7 +63,7 @@ tauri-build = { workspace = true }
 [dev-dependencies]
 tempfile.workspace = true
 # A real `cerberusd` with the admin API for the remote mode tests (dev edges are free, DEC-T10-10).
-cerberusd = { path = "../../../crates/cerberusd", version = "0.5.0" }
+cerberusd = { path = "../../../crates/cerberusd", version = "0.6.0" }
 rustls.workspace = true
 
 [lints]
