@@ -25,6 +25,9 @@ pub struct RemoteStatusView {
     pub label: String,
     /// Base URL of the server.
     pub url: String,
+    /// The named vault of the server that the profile is for (ADR-0036). `null`: the default vault.
+    #[serde(default)]
+    pub vault: Option<String>,
     /// The operator the enrolment is bound to: the only one who can open a session with it.
     pub operator_id: String,
     /// End of validity of the client certificate.
@@ -51,6 +54,9 @@ pub struct RemoteProfileView {
     pub label: String,
     /// Base URL of the server.
     pub url: String,
+    /// The named vault of the server that the profile is for (ADR-0036). `null`: the default vault.
+    #[serde(default)]
+    pub vault: Option<String>,
     /// `sha256/<base64>` pin of the server CA key.
     pub ca_pin: String,
     /// Lower-case hex SHA-256 of the CA certificate (`cerberusd status` prints it).

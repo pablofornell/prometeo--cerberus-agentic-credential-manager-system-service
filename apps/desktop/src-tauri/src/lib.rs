@@ -23,6 +23,7 @@ mod server;
 pub mod shell;
 pub mod state;
 mod tray;
+pub mod usb;
 mod windows;
 
 use std::path::Path;
@@ -62,6 +63,13 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::vault_create,
             commands::vault_unlock,
             commands::vault_unlock_recovery,
+            commands::vault_unlock_usb,
+            commands::usb_key_list,
+            commands::usb_key_set_enabled,
+            commands::usb_key_scan,
+            commands::usb_key_drives,
+            commands::usb_key_create,
+            commands::usb_key_remove,
             commands::vault_recover_stranded,
             commands::vault_lock,
             commands::vault_panic,
@@ -130,6 +138,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::rustdesk_connect,
             commands::remote_status,
             commands::remote_import_bundle,
+            commands::remote_vaults,
+            commands::remote_set_vault,
             commands::remote_setup_check,
             commands::remote_setup,
             commands::remote_setup_save,

@@ -77,6 +77,7 @@ fn bundle_with(ca: &Ca, id: EnrolmentId, client: Client) -> AdminBundle {
         client_cert_pem: client.cert_pem,
         client_key_pem: WireSecret::new(client.key_pem),
         not_after: client.not_after,
+        vault: None,
     }
 }
 
@@ -249,4 +250,27 @@ fn a_bad_file_is_refused_without_quoting_it() {
         AdminBundle::read(&typed, now()),
         Err(BundleError::Format(_))
     ));
+}
+
+#[test]
+fn the_vault_name_is_optional_checked_and_kept() {
+    let ca = ca();
+    let mut named = bundle(&ca);
+    named.vault = Some("work".to_owned());
+    named.check(now()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b.json");
+    named.write_new(&path).unwrap();
+    assert_eq!(
+        AdminBundle::read(&path, now()).unwrap().vault.as_deref(),
+        Some("work")
+    );
+    // The default vault writes no field, so an old reader still reads the file.
+    let plain = bundle(&ca);
+    let text = String::from_utf8(crate::rpc::zeroizing_json(&plain).unwrap().to_vec()).unwrap();
+    assert!(!text.contains("\"vault\""));
+    for bad in ["default", "Work", "../x", ""] {
+        named.vault = Some(bad.to_owned());
+        assert!(named.check(now()).is_err(), "{bad}");
+    }
 }

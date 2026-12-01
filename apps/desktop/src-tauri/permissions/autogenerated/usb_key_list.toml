@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-key-list"
+description = "Enables the usb_key_list command without any pre-configured scope."
+commands.allow = ["usb_key_list"]
+
+[[permission]]
+identifier = "deny-usb-key-list"
+description = "Denies the usb_key_list command without any pre-configured scope."
+commands.deny = ["usb_key_list"]

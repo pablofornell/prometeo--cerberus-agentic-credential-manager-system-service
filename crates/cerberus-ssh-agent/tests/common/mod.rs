@@ -107,6 +107,7 @@ pub fn ssh_item(
         category: "SSH key".to_owned(),
         tags: Vec::new(),
         environment: Environment::Dev,
+        environment_name: None,
         target: Some("build-01".to_owned()),
         custom,
         expires_at: None,

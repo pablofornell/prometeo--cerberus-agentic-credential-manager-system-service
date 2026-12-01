@@ -24,8 +24,9 @@ pub use context::{AgentContext, OperatorContext, Surface};
 pub use error::CoreError;
 pub use vault::{
     AdminAudit, AdminEventKind, CaIssuer, CoreConfig, CoreEvent, CreatedVault, IssuedCa,
-    KeyCustody, LockSettings, NewVault, OperatorInfo, OsEvent, OsEventSink, OsLockEvents, Session,
-    SessionCloseReason, TlsCaMaterial, TlsCustomMaterial, VaultService, VaultStatus,
+    KeyCustody, LockSettings, NewUsbKey, NewVault, OperatorInfo, OsEvent, OsEventSink,
+    OsLockEvents, Session, SessionCloseReason, TlsCaMaterial, TlsCustomMaterial, UsbKeyInfo,
+    VaultService, VaultStatus,
 };
 
 /// Version of this crate, taken from `Cargo.toml`.

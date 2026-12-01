@@ -291,10 +291,17 @@ export function SetupServerDialog() {
             <>
               <Notice tone="ok" title={t("setup.found.title")}>
                 {t("setup.found.body")}
+                {check.view.vault && <span className="block" data-testid="setup-vault">{t("setup.found.vault", { vault: check.view.vault })}</span>}
               </Notice>
               <dl className="remote-facts">
                 <dt>{t("fact.url")}</dt>
                 <dd className="mono">{check.view.url}</dd>
+                {check.view.vault && (
+                  <>
+                    <dt>{t("fact.vault")}</dt>
+                    <dd className="mono">{check.view.vault}</dd>
+                  </>
+                )}
                 <dt>{t("setup.status")}</dt>
                 <dd>{t("setup.status.pending")}</dd>
                 <dt>{t("fact.version")}</dt>
@@ -375,7 +382,7 @@ export function SetupServerDialog() {
             {failure && <span className="code block">{t("setup.fail.line", { command: failure.command, code: failure.code })}</span>}
           </Notice>
         )}
-        <p className="small muted setup-target">{t("setup.owner.server", { url: check.status === "done" ? check.view.url : "" })}</p>
+        <p className="small muted setup-target">{check.status === "done" && check.view.vault ? t("setup.owner.vault", { vault: check.view.vault, url: check.view.url }) : t("setup.owner.server", { url: check.status === "done" ? check.view.url : "" })}</p>
         <Field label={t("setup.owner.label")} hint={t("setup.owner.hint")} {...(touched && ownerProblem ? { problem: ownerProblem } : {})}>
           {(control) => <Input {...control} large autoFocus autoComplete="name" value={owner} maxLength={NAME_MAX + 16} onChange={(e) => setOwner(e.target.value)} />}
         </Field>

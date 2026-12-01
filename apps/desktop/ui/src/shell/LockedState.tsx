@@ -2,6 +2,7 @@ import { useLocation } from "wouter";
 import { t } from "../i18n";
 import { useRemote } from "../state/backendMode";
 import { Button, GateMark } from "../ui";
+import { serverName } from "../remote/serverName";
 
 /**
  * Shared locked state: closed gate, the reason, what agents see, and one Unlock button. In remote mode it is the
@@ -13,7 +14,7 @@ export function LockedState({ reason = t("locked.reason.locking") }: { reason?: 
   return (
     <div className="state-block" role="status">
       <GateMark size={72} mode="locked" />
-      <h2>{remote ? t("remote.locked.title", { label: remote.label }) : t("locked.title")}</h2>
+      <h2>{remote ? t("remote.locked.title", { label: serverName(remote.label, remote.vault) }) : t("locked.title")}</h2>
       <p>{reason}</p>
       <p>{remote ? t("remote.locked.body") : t("locked.body")}</p>
       <div className="actions">

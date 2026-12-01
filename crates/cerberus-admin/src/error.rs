@@ -130,6 +130,7 @@ impl From<CoreError> for IpcError {
             CoreError::NoVault => Self::new("no_vault", &message),
             CoreError::RoleNotAllowed => Self::new("role_not_allowed", &message),
             CoreError::BadCredentials => Self::new("bad_credentials", &message),
+            CoreError::PhraseRequired => Self::new("phrase_required", &message),
             CoreError::Store(_) | CoreError::Crypto(_) => {
                 tracing::warn!(cause = ?error, "core error in an IPC command");
                 Self::new(error.code().as_str(), &message)

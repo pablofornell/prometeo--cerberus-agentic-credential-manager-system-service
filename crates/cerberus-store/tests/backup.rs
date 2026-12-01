@@ -164,10 +164,7 @@ async fn bad_backups_are_refused_and_the_vault_is_left_alone() {
     db.close().await;
     assert!(matches!(
         Store::inspect_backup(&backup).await,
-        Err(StoreError::TooNew {
-            found: 7,
-            supported: 2
-        })
+        Err(StoreError::TooNew { found: 7, supported }) if supported == cerberus_store::schema_version()
     ));
 }
 

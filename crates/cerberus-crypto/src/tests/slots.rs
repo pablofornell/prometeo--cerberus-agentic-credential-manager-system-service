@@ -4,8 +4,9 @@ use cerberus_types::{KeySlotId, OperatorRole, VaultId};
 
 use crate::{
     CryptoError, HeaderMacInput, KdfParams, KeySlot, KeySlotSet, KeyTree, RecoveryKey,
-    SecretString, SlotKdf, Vmk, create_passphrase_slot, create_recovery_slot, diceware, header_mac,
-    open_passphrase_slot, open_recovery_slot,
+    SecretString, SlotKdf, UsbKey, Vmk, create_passphrase_slot, create_recovery_slot,
+    create_usb_key_slot, derive_recovery_kek, derive_usb_kek, diceware, header_mac,
+    open_passphrase_slot, open_recovery_slot, open_usb_key_slot,
 };
 
 fn fast() -> KdfParams {
@@ -437,4 +438,149 @@ fn header_mac_changes_when_a_slot_changes() {
         (recovery.kind, recovery.kdf_alg, recovery.kdf),
         ("recovery", "hkdf-sha256", None)
     );
+}
+
+#[test]
+fn usb_key_slots_unlock_as_owner_and_a_wrong_key_fails() {
+    let mut f = fixture();
+    let first = UsbKey::generate().unwrap();
+    let second = UsbKey::generate().unwrap();
+    let (id1, id2) = (KeySlotId::generate(), KeySlotId::generate());
+    assert_eq!(
+        f.set.unlock_usb_key(&id1, &first).err(),
+        Some(CryptoError::SlotRule)
+    );
+    f.set.add_usb_key(&f.vmk, id1, &first).unwrap();
+    f.set.add_usb_key(&f.vmk, id2, &second).unwrap();
+    assert_eq!(f.set.usb_keys().count(), 2);
+    // Through the text form, as the key file holds it.
+    let read = UsbKey::parse(first.to_text().expose_secret()).unwrap();
+    let (vmk, role) = f.set.unlock_usb_key(&id1, &read).unwrap();
+    assert!(vmk.same_key(&f.vmk));
+    assert_eq!(role, OperatorRole::Owner);
+    // The key of one stick does not open the slot of another, and a random key opens neither.
+    assert_eq!(
+        f.set.unlock_usb_key(&id1, &second).err(),
+        Some(CryptoError::Integrity)
+    );
+    let wrong = UsbKey::generate().unwrap();
+    assert_eq!(
+        f.set.unlock_usb_key(&id2, &wrong).err(),
+        Some(CryptoError::Integrity)
+    );
+    // Same ID twice is refused.
+    assert_eq!(
+        f.set.add_usb_key(&f.vmk, id1, &first).err(),
+        Some(CryptoError::SlotRule)
+    );
+    // Revoking one slot makes its key useless and leaves the other.
+    f.set.remove(&id1).unwrap();
+    assert_eq!(
+        f.set.unlock_usb_key(&id1, &first).err(),
+        Some(CryptoError::SlotRule)
+    );
+    assert!(
+        f.set
+            .unlock_usb_key(&id2, &second)
+            .unwrap()
+            .0
+            .same_key(&f.vmk)
+    );
+    // A USB slot is no operator: no phrase, no new role, no recovery.
+    assert_eq!(
+        f.set.unlock_passphrase(&id2, &f.owner_phrase).err(),
+        Some(CryptoError::SlotRule)
+    );
+    assert_eq!(
+        f.set.set_role(&id2, OperatorRole::Viewer).err(),
+        Some(CryptoError::SlotRule)
+    );
+    assert_eq!(
+        f.set.rewrap(&f.vmk, &id2, &strong(), fast()).err(),
+        Some(CryptoError::SlotRule)
+    );
+    assert_eq!(
+        f.set
+            .unlock_recovery(&RecoveryKey::generate().unwrap())
+            .err(),
+        Some(CryptoError::SlotRule)
+    );
+    // The slot kind is in the header MAC input.
+    assert_eq!(f.set.get(&id2).unwrap().mac_input().kind, "usb_key");
+}
+
+#[test]
+fn usb_key_and_recovery_key_are_domain_separated() {
+    // The same 32 bytes as a USB key and as a recovery key: both text forms encode the key and
+    // its checksum the same way.
+    let usb = UsbKey::generate().unwrap();
+    let as_recovery =
+        RecoveryKey::parse(&usb.to_text().expose_secret().replacen("CUK1", "CRK1", 1)).unwrap();
+    let salt = [0x42u8; 32];
+    assert_ne!(
+        derive_usb_kek(&usb, &salt).unwrap().expose_secret(),
+        derive_recovery_kek(&as_recovery, &salt)
+            .unwrap()
+            .expose_secret()
+    );
+
+    let vault = VaultId::generate();
+    let vmk = Vmk::generate().unwrap();
+    let id = KeySlotId::generate();
+    let usb_slot = create_usb_key_slot(&vmk, &vault, &id, &usb).unwrap();
+    let recovery_slot = create_recovery_slot(&vmk, &vault, &id, &as_recovery).unwrap();
+    // Each kind refuses the other kind's material up front.
+    assert_eq!(
+        open_recovery_slot(&vault, &id, &as_recovery, &usb_slot).err(),
+        Some(CryptoError::SlotRule)
+    );
+    assert_eq!(
+        open_usb_key_slot(&vault, &id, &usb, &recovery_slot).err(),
+        Some(CryptoError::SlotRule)
+    );
+    // Even with the kind label forged, the KEK differs and the slot does not open.
+    let mut forged = recovery_slot;
+    forged.kdf = SlotKdf::HkdfSha256Usb;
+    assert_eq!(
+        open_usb_key_slot(&vault, &id, &usb, &forged).err(),
+        Some(CryptoError::Integrity)
+    );
+    let mut forged = usb_slot.clone();
+    forged.kdf = SlotKdf::HkdfSha256;
+    assert_eq!(
+        open_recovery_slot(&vault, &id, &as_recovery, &forged).err(),
+        Some(CryptoError::Integrity)
+    );
+    // The honest slot opens, and is bound to its vault and slot ID.
+    assert!(
+        open_usb_key_slot(&vault, &id, &usb, &usb_slot)
+            .unwrap()
+            .same_key(&vmk)
+    );
+    assert_eq!(
+        open_usb_key_slot(&vault, &KeySlotId::generate(), &usb, &usb_slot).err(),
+        Some(CryptoError::Integrity)
+    );
+    assert_eq!(
+        open_usb_key_slot(&VaultId::generate(), &id, &usb, &usb_slot).err(),
+        Some(CryptoError::Integrity)
+    );
+}
+
+#[test]
+fn usb_key_slots_must_be_owner_and_keep_the_last_owner_rule() {
+    let mut f = fixture();
+    let usb = UsbKey::generate().unwrap();
+    let id = KeySlotId::generate();
+    f.set.add_usb_key(&f.vmk, id, &usb).unwrap();
+    let mut slots = f.set.slots().to_vec();
+    assert!(KeySlotSet::from_slots(f.vault, slots.clone()).is_ok());
+    // A USB slot with a lower role is not a valid set.
+    slots.iter_mut().find(|s| s.id == id).unwrap().role = OperatorRole::Viewer;
+    assert_eq!(
+        KeySlotSet::from_slots(f.vault, slots).err(),
+        Some(CryptoError::SlotRule)
+    );
+    // A USB slot is not an owner passphrase: the last operator cannot be removed because of it.
+    assert_eq!(f.set.remove(&f.owner).err(), Some(CryptoError::SlotRule));
 }

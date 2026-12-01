@@ -288,6 +288,39 @@ async fn import(fx: &Fx, ws: WorkspaceId, name: &str) -> Result<ImportReport, Co
         .await
 }
 
+/// A named `other` environment survives the batch insert of an import: the stored item has the
+/// name, not just the preview.
+#[tokio::test]
+async fn import_keeps_the_name_of_an_other_environment() {
+    let fx = Fx::new().await;
+    let ws = fx.workspace("shop").await;
+    let csv = "title,secret,environment\nQA key,fake-key-1,other:QA\nPlain key,fake-key-2,other\n";
+    let report = fx
+        .service
+        .csv_import(&fx.owner, csv.as_bytes(), &options(ws, CsvSource::Auto))
+        .await
+        .unwrap();
+    assert_eq!(report.imported, 2);
+    let items = fx
+        .service
+        .list_items(
+            &fx.owner,
+            ItemFilter {
+                workspace_id: Some(ws),
+                ..ItemFilter::default()
+            },
+        )
+        .await
+        .unwrap();
+    let name_of = |title: &str| {
+        let item = items.iter().find(|i| i.title == title).expect("item");
+        assert_eq!(item.environment, Environment::Other);
+        item.environment_name.clone()
+    };
+    assert_eq!(name_of("QA key").as_deref(), Some("QA"));
+    assert_eq!(name_of("Plain key"), None);
+}
+
 #[tokio::test]
 async fn import_makes_items_and_audits_counts_only() {
     let fx = Fx::new().await;

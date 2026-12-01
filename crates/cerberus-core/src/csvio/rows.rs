@@ -327,12 +327,9 @@ pub(crate) fn build_row(
         }
         _ => return Err(problem(ProblemCode::UnsupportedKind)),
     };
-    let environment = match text(Field::Environment) {
-        Some(value) => {
-            serde_json::from_value::<Environment>(serde_json::Value::String(value.to_lowercase()))
-                .map_err(|_| invalid("environment"))?
-        }
-        None => targets.environment,
+    let (environment, environment_name) = match text(Field::Environment) {
+        Some(value) => environment_of(value).ok_or_else(|| invalid("environment"))?,
+        None => (targets.environment, None),
     };
     let target = url_text
         .map(target_of)
@@ -349,6 +346,7 @@ pub(crate) fn build_row(
             .to_owned(),
         tags: text(Field::Tags).map(split_tags).unwrap_or_default(),
         environment,
+        environment_name,
         target,
         custom: BTreeMap::new(),
         expires_at: None,
@@ -366,6 +364,20 @@ pub(crate) fn build_row(
         input,
         notes_dropped,
     })
+}
+
+/// The environment of a CSV cell: `dev`, `staging`, `prod`, `other`, or `other:<name>` for an
+/// `other` environment with a name (the form the export writes). `None` for anything else.
+fn environment_of(value: &str) -> Option<(Environment, Option<String>)> {
+    if let Some((head, name)) = value.split_once(':') {
+        return head
+            .trim()
+            .eq_ignore_ascii_case("other")
+            .then(|| (Environment::Other, Some(name.to_owned())));
+    }
+    serde_json::from_value::<Environment>(serde_json::Value::String(value.to_lowercase()))
+        .ok()
+        .map(|env| (env, None))
 }
 
 #[cfg(test)]
@@ -460,6 +472,44 @@ mod tests {
         assert_eq!(p.items[2].category, "Database");
         assert_eq!(p.items[3].category, "Other");
         assert_eq!(p.items[3].role_label.as_deref(), Some("imported"));
+    }
+
+    #[test]
+    fn other_with_a_name_is_read_and_a_bad_name_names_its_field() {
+        let p = plan(
+            "title,secret,environment\n\
+             A,fake-key,other:QA\n\
+             B,fake-key,Other:  pre prod \n\
+             C,fake-key,other\n\
+             D,fake-key,other:\n",
+        );
+        assert_eq!(p.preview.problem_count, 0);
+        let got: Vec<_> = p
+            .items
+            .iter()
+            .map(|i| (i.environment, i.environment_name.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Environment::Other, Some("QA")),
+                (Environment::Other, Some("pre prod")),
+                (Environment::Other, None),
+                (Environment::Other, None),
+            ]
+        );
+        for bad in ["other:prod", "other:a/b", "dev:qa"] {
+            let p = plan(&format!("title,secret,environment\nX,fake-key,{bad}\n"));
+            assert_eq!(p.preview.problem_count, 1, "{bad}");
+        }
+        let p = plan("title,secret,environment\nX,fake-key,other:a/b\n");
+        assert_eq!(
+            problems(&p),
+            [(
+                ProblemCode::InvalidValue,
+                Some("environment_name".to_owned())
+            )]
+        );
     }
 
     #[test]

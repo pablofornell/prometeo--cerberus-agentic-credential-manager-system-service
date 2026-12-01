@@ -1,5 +1,5 @@
-//! Acceptance suite: scenarios A1 to A12 of docs/PLAN.md section 11, one test each, and A13, the remote admin API of
-//! `cerberusd` (ADR-0034).
+//! Acceptance suite: scenarios A1 to A12 of docs/PLAN.md section 11, one test each, A13, the remote admin API of
+//! `cerberusd` (ADR-0034), and A14, two vaults on one `cerberusd` (ADR-0036).
 //!
 //! Every test uses the public surface: a real vault on a temporary directory, the real TLS server
 //! of `cerberus-api` with `/mcp` mounted, an HTTPS client, an MCP client, and the `cerberus`
@@ -25,9 +25,11 @@ use cerberus_core::admin::AuditQuery;
 use cerberus_core::audit::ChainReport;
 use cerberus_crypto::{RecoveryKey, SecretString};
 use cerberus_types::{AccessRequestId, ApprovalOption, Environment, LockReason, Scope};
+use cerberusd::vaults::client as vault_cli;
 use harness::remote::{Daemon, bundle_identity};
 use harness::{
     ALT_PHRASE, Env, PASSWORD, PHRASE, USERNAME, error_code, mcp_call, mcp_data, op_ctx,
+    run_cerberus,
 };
 use jiff::SignedDuration;
 use serde_json::{Value, json};
@@ -877,4 +879,191 @@ async fn a13_remote_admin_through_cerberusd() {
         .await;
     assert_eq!(after.status, 401);
     daemon.stop().await;
+}
+
+/// A14 (ADR-0036): two vaults on one real `cerberusd`, the default vault at `/v1` and `work` at `/vaults/work/v1`. An
+/// agent of each vault reads only its own vault: the token of one is `401` on the other, the catalogs and the secrets are
+/// separate, the list shows both, a lock of one leaves the other open, and the `cerberus` binary picks the vault with
+/// `CERBERUS_VAULT`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a14_two_vaults_on_one_server_and_an_agent_of_each_reads_only_its_own() {
+    const WORK_PHRASE: &str = "lantern quartz meadow ripple 9";
+    let daemon = Daemon::start_with_named(true, "work", WORK_PHRASE).await;
+    let work = daemon.named.as_ref().expect("the work vault");
+    let default_token = daemon.seed.token.clone();
+    let agent = daemon.client(None);
+
+    // 1. Each token works in its own vault and nowhere else (the same 401 as any wrong token).
+    assert_eq!(agent.get_status(&default_token).await, 200);
+    let own = agent
+        .send("GET", "/vaults/work/v1/status", Some(&work.token), None)
+        .await;
+    assert_eq!(own.status, 200, "{}", own.json);
+    assert_eq!(own.json["agent"]["name"], "work-agent");
+    let crossed = agent
+        .send("GET", "/vaults/work/v1/status", Some(&default_token), None)
+        .await;
+    assert_eq!(crossed.status, 401, "{}", crossed.json);
+    assert_eq!(crossed.json["error"]["code"], "unauthenticated");
+    assert_eq!(agent.get_status(&work.token).await, 401);
+
+    // 2. The catalogs are separate.
+    let default_catalog = agent
+        .send("GET", "/v1/credentials", Some(&default_token), None)
+        .await;
+    assert_eq!(default_catalog.status, 200, "{}", default_catalog.json);
+    let work_catalog = agent
+        .send(
+            "GET",
+            "/vaults/work/v1/credentials",
+            Some(&work.token),
+            None,
+        )
+        .await;
+    assert_eq!(work_catalog.status, 200, "{}", work_catalog.json);
+    let titles = |reply: &harness::remote::Reply| -> Vec<String> {
+        reply.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["title"].as_str().expect("title").to_owned())
+            .collect()
+    };
+    assert_eq!(titles(&default_catalog), ["Shop admin"]);
+    assert_eq!(titles(&work_catalog), [work.title.as_str()]);
+
+    // 3. A secret of the work vault is read with the work token on the work prefix only.
+    let purpose = json!({ "purpose": PURPOSE });
+    let reveal = format!("/vaults/work/v1/credentials/{}/reveal", work.item);
+    let secret = agent
+        .send("POST", &reveal, Some(&work.token), Some(&purpose))
+        .await;
+    assert_eq!(secret.status, 200, "{}", secret.json);
+    assert!(secret.json.to_string().contains(&work.password));
+    let elsewhere = agent
+        .send(
+            "POST",
+            &format!("/v1/credentials/{}/reveal", work.item),
+            Some(&default_token),
+            Some(&purpose),
+        )
+        .await;
+    assert_eq!(
+        elsewhere.status, 404,
+        "the item does not exist in the default vault"
+    );
+    let other_way = agent
+        .send(
+            "POST",
+            &format!(
+                "/vaults/work/v1/credentials/{}/reveal",
+                daemon.seed.prod_item
+            ),
+            Some(&work.token),
+            Some(&purpose),
+        )
+        .await;
+    assert_eq!(
+        other_way.status, 404,
+        "the default item does not exist in the work vault"
+    );
+    assert!(!other_way.json.to_string().contains(PASSWORD));
+
+    // 4. The list needs a token of any vault and shows names and states only.
+    assert_eq!(
+        agent.send("GET", "/v1/vaults", None, None).await.status,
+        401
+    );
+    for token in [&default_token, &work.token] {
+        let list = agent.send("GET", "/v1/vaults", Some(token), None).await;
+        assert_eq!(list.status, 200, "{}", list.json);
+        assert_eq!(
+            list.json,
+            json!({"vaults": [
+                {"name": "default", "default": true, "vault": "unlocked"},
+                {"name": "work", "default": false, "vault": "unlocked"},
+            ]})
+        );
+    }
+
+    // 5. The `cerberus` binary builds the prefix from CERBERUS_VAULT.
+    let ca_file = daemon.dir.path().join("ca.pem");
+    std::fs::write(
+        &ca_file,
+        std::fs::read(cerberusd::daemon::ca_pem_path(&daemon.data)).expect("ca"),
+    )
+    .expect("ca copy");
+    let url = format!("https://localhost:{}", daemon.port);
+    let cli = |token: &str, vault: Option<&str>| {
+        let mut vars = vec![
+            ("CERBERUS_URL", url.clone()),
+            ("CERBERUS_TOKEN", token.to_owned()),
+            ("CERBERUS_CA_FILE", ca_file.display().to_string()),
+        ];
+        if let Some(vault) = vault {
+            vars.push(("CERBERUS_VAULT", vault.to_owned()));
+        }
+        async move { run_cerberus(&vars, &["status"]).await }
+    };
+    let own = cli(&work.token, Some("work")).await;
+    let stdout = String::from_utf8_lossy(&own.stdout).into_owned();
+    assert_eq!(
+        own.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&own.stderr)
+    );
+    assert!(stdout.contains("work-agent"), "{stdout}");
+    let wrong = cli(&work.token, None).await;
+    assert_ne!(
+        wrong.status.code(),
+        Some(0),
+        "the work token is not valid in the default vault"
+    );
+    let default_cli = cli(&default_token, Some("default")).await;
+    assert_eq!(default_cli.status.code(), Some(0));
+
+    // 6. A lock of one vault leaves the other open. Lock and unlock by name.
+    let socket = &daemon.ready.socket;
+    vault_cli::lock_with(socket, Some("work"))
+        .await
+        .expect("lock work");
+    let locked = agent
+        .send("GET", "/vaults/work/v1/status", Some(&work.token), None)
+        .await;
+    assert_eq!(locked.status, 423, "{}", locked.json);
+    assert_eq!(agent.get_status(&default_token).await, 200);
+    cerberusd::unlock::unlock_vault_with(
+        socket,
+        Some("work"),
+        None,
+        |_| Ok(WORK_PHRASE.to_owned()),
+    )
+    .await
+    .expect("unlock work");
+    assert_eq!(
+        agent
+            .send("GET", "/vaults/work/v1/status", Some(&work.token), None)
+            .await
+            .status,
+        200
+    );
+
+    // 7. The backup of every vault makes one file per vault.
+    let out = daemon.dir.path().join("backups");
+    let all = cerberusd::backup::run_all(&daemon.config, &out, None, &cerberus_types::SystemClock)
+        .await
+        .expect("backup all");
+    assert!(all.failed.is_empty(), "{:?}", all.failed);
+    assert_eq!(
+        all.reports
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "work"]
+    );
+
+    // 8. Stopping the daemon locks both vaults: the work vault file is closed and sealed again at the next start.
+    let core = daemon.stop().await;
+    assert_eq!(core.state(), cerberus_types::VaultStateKind::Sealed);
 }

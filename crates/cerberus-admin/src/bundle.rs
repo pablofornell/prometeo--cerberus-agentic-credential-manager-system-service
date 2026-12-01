@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cerberus_types::OperatorId;
+use cerberus_types::vault_name::check_named_vault;
 use cerberus_types::wire::WireSecret;
 use data_encoding::BASE64;
 use jiff::Timestamp;
@@ -108,6 +109,10 @@ pub struct AdminBundle {
     pub client_key_pem: WireSecret,
     /// End of validity of the client certificate.
     pub not_after: Timestamp,
+    /// The vault of the server that this enrolment is for (ADR-0036). Absent for the default vault, so a
+    /// bundle of an older server reads as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
 }
 
 impl AdminBundle {
@@ -172,6 +177,11 @@ impl AdminBundle {
             return Err(BundleError::Version(self.version));
         }
         check_label(&self.label).map_err(|_| BundleError::Label)?;
+        if let Some(vault) = &self.vault
+            && check_named_vault(vault).is_err()
+        {
+            return Err(BundleError::Format("the vault name is not valid"));
+        }
         check_url(&self.url)?;
         let ca_der = self.ca_cert_der()?;
         if !self.ca_pin.starts_with("sha256/") || spki_pin(&ca_der)? != self.ca_pin {

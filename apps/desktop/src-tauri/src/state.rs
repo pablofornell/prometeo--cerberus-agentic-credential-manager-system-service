@@ -61,6 +61,11 @@ pub trait Shell: Send + Sync {
     fn pick_file(&self, _title: Option<&str>, _extensions: &[String]) -> Option<PathBuf> {
         None
     }
+    /// The removable drives connected now (ADR-0035). The default reads the OS; a test shell lists
+    /// folders it made, so a test never depends on what is plugged into the machine.
+    fn removable_drives(&self) -> Vec<crate::usb::Drive> {
+        crate::usb::drives::removable_drives()
+    }
     /// Starts `program` with `args`: no shell, no wait, the arguments as they are. The desktop app
     /// uses it to open the RustDesk client (DEC-RD-3). The default starts nothing, so a shell
     /// that does not say otherwise (every test shell) never runs a program.
@@ -120,6 +125,9 @@ pub(crate) struct Inner {
     last_copy: Mutex<Option<[u8; 32]>>,
     /// Files the person chose in the native dialog (AUD-11). Cleared at every lock.
     picked: Mutex<VecDeque<PathBuf>>,
+    /// Handles of the USB drives and key files the webview was told about (ADR-0035). Cleared at
+    /// every lock.
+    pub(crate) usb: Mutex<crate::usb::Registry>,
     clipboard_ttl: Duration,
     /// Held by a running restore: two restores must not run at once (AUD-10). The stranded-vault
     /// recovery holds it too, and an unlock waits for it (NEW-14).
@@ -247,6 +255,7 @@ impl DesktopState {
                 clip_generation: AtomicU64::new(0),
                 last_copy: Mutex::new(None),
                 picked: Mutex::new(VecDeque::new()),
+                usb: Mutex::new(crate::usb::Registry::default()),
                 clipboard_ttl: options.clipboard_ttl,
                 restore_gate: AsyncMutex::new(()),
                 clock,
@@ -558,6 +567,21 @@ impl DesktopState {
         Ok((core, ctx))
     }
 
+    /// As [`Self::operator`], for a command that changes credentials or weakens protection
+    /// (operators, USB keys, agent keys, backups, locking and network settings). A session that a
+    /// USB key opened is refused with `phrase_required`: the stick can be lost, and what it makes
+    /// must not outlive the removal of its slot (ADR-0035 point 6).
+    ///
+    /// # Errors
+    /// As [`Self::operator`], and `phrase_required` for a USB session.
+    pub(crate) async fn phrase_operator(&self) -> IpcResult<(VaultService, OperatorContext)> {
+        let (core, ctx) = self.operator().await?;
+        if core.status().await.session.is_some_and(|s| s.via_usb) {
+            return Err(CoreError::PhraseRequired.into());
+        }
+        Ok((core, ctx))
+    }
+
     /// As [`Self::operator`] but it does not count as operator activity. Background work of the
     /// shell (the pending count) uses it, so it cannot keep the vault unlocked.
     pub(crate) async fn session(&self) -> IpcResult<(VaultService, OperatorContext)> {
@@ -765,7 +789,20 @@ impl DesktopState {
             held.one_time.clear();
         }
         locked(&self.inner.picked).clear();
+        locked(&self.inner.usb).clear();
         self.clear_clipboard_if_ours();
+    }
+
+    /// The vault clock in milliseconds, for the USB scan ticket.
+    pub(crate) fn now_ms(&self) -> i64 {
+        self.inner.clock.now().as_millisecond()
+    }
+
+    // ---- USB access keys ----------------------------------------------------------------------
+
+    /// The handles of the USB drives and key files (ADR-0035).
+    pub(crate) fn usb_registry(&self) -> MutexGuard<'_, crate::usb::Registry> {
+        locked(&self.inner.usb)
     }
 
     // ---- files chosen by the person ----------------------------------------------------------

@@ -73,6 +73,24 @@ impl RetryPolicy {
     }
 }
 
+/// One vault of a server, as `GET /v1/vaults` shows it. No secret.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct VaultInfo {
+    /// The name; `default` for the default vault.
+    pub name: String,
+    /// True for the default vault.
+    pub default: bool,
+    /// `locked`, `unlocked` or `no_vault` (made, but not set up yet).
+    pub vault: String,
+}
+
+/// The answer of [`Client::list_vaults`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct VaultList {
+    /// The default vault first, then the named ones by name.
+    pub vaults: Vec<VaultInfo>,
+}
+
 /// Query of [`Client::catalog`].
 #[derive(Clone, Debug, Default)]
 pub struct CatalogQuery {
@@ -205,6 +223,17 @@ impl Client {
     /// [`ClientError`].
     pub async fn health(&self) -> Result<HealthResponse, ClientError> {
         self.get("/v1/health").await?.json()
+    }
+
+    /// `GET /v1/vaults` of the server (ADR-0036): the names and lock state of its vaults, whatever vault this client
+    /// is set to use. It needs a token that is valid in any vault of the server.
+    ///
+    /// # Errors
+    /// [`ClientError`].
+    pub async fn list_vaults(&self) -> Result<VaultList, ClientError> {
+        self.call_at(Method::GET, "/v1/vaults", None, Effect::Read, true)
+            .await?
+            .json()
     }
 
     /// `GET /v1/status`.
@@ -450,12 +479,24 @@ impl Client {
         body: Option<Vec<u8>>,
         effect: Effect,
     ) -> Result<Reply, ClientError> {
+        self.call_at(method, path, body, effect, false).await
+    }
+
+    async fn call_at(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        effect: Effect,
+        at_root: bool,
+    ) -> Result<Reply, ClientError> {
         self.with_retry_loop(effect, || async {
             let request = Request {
                 method: method.clone(),
                 path,
                 headers: Vec::new(),
                 body: body.as_deref().map(bytes::Bytes::copy_from_slice),
+                at_root,
             };
             let response = self.http.send(request).await?;
             let status = response.status();

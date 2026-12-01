@@ -1,8 +1,8 @@
 //! Client settings: URL, token and trust (ADR-0016, ADR-0023).
 //!
 //! Sources, in this order: explicit overrides (CLI flags), then the environment
-//! (`CERBERUS_URL`, `CERBERUS_TOKEN`, `CERBERUS_TOKEN_FILE`, `CERBERUS_CA_FILE`, `CERBERUS_CA_PIN`),
-//! then the default token file `<config dir>/cerberus/token`. A token is never read from an argument.
+//! (`CERBERUS_URL`, `CERBERUS_VAULT`, `CERBERUS_TOKEN`, `CERBERUS_TOKEN_FILE`, `CERBERUS_CA_FILE`,
+//! `CERBERUS_CA_PIN`), then the default token file `<config dir>/cerberus/token`. A token is never read from an argument.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -53,6 +53,9 @@ pub struct ClientConfig {
 pub struct Overrides {
     /// Service URL.
     pub url: Option<String>,
+    /// The vault of the server to use (ADR-0036): the client talks to `<url>/vaults/<name>`. `None` or `default`:
+    /// the default vault, at `<url>`.
+    pub vault: Option<String>,
     /// Token file path.
     pub token_file: Option<PathBuf>,
     /// CA PEM file.
@@ -96,7 +99,8 @@ impl ClientConfig {
             .clone()
             .or_else(|| get("CERBERUS_URL"))
             .unwrap_or_else(|| DEFAULT_URL.to_owned());
-        let base_url = parse_base_url(&url_text)?;
+        let vault = overrides.vault.clone().or_else(|| get("CERBERUS_VAULT"));
+        let base_url = with_vault(parse_base_url(&url_text)?, vault.as_deref())?;
         let token = match get("CERBERUS_TOKEN") {
             Some(text) => text,
             None => {
@@ -146,6 +150,26 @@ impl ClientConfig {
 
 fn config(text: &str) -> ClientError {
     ClientError::Config(text.to_owned())
+}
+
+/// The base URL of a vault of the server: `url` for the default vault, `<url>/vaults/<name>` for a named one
+/// (ADR-0036). A URL that has a path already is refused with a vault: the prefix would stack.
+///
+/// # Errors
+/// [`ClientError::Config`] when the name is not a vault name or the URL has a path.
+pub fn with_vault(mut url: Url, vault: Option<&str>) -> Result<Url, ClientError> {
+    let choice = cerberus_types::vault_name::parse_vault_choice(vault)
+        .map_err(|error| config(&format!("the vault name is not valid: {error}")))?;
+    let Some(name) = choice else {
+        return Ok(url);
+    };
+    if !matches!(url.path(), "" | "/") {
+        return Err(config(
+            "the service URL has a path already: give the server URL and the vault name separately",
+        ));
+    }
+    url.set_path(&cerberus_types::vault_name::vault_path_prefix(&name));
+    Ok(url)
 }
 
 /// Parses and checks a base URL: `https` only, with a host.
@@ -228,6 +252,59 @@ mod tests {
         assert_eq!(cfg.token.expose(), TOKEN);
         assert!(matches!(cfg.trust, Trust::Pin(_)));
         assert!(!format!("{cfg:?}").contains(TOKEN));
+    }
+
+    #[test]
+    fn a_vault_builds_the_prefix_and_default_does_not() {
+        let base = [
+            ("CERBERUS_TOKEN", TOKEN),
+            ("CERBERUS_CA_PIN", "sha256/AAAA"),
+        ];
+        let with = |extra: &[(&str, &str)]| {
+            let mut pairs = base.to_vec();
+            pairs.extend_from_slice(extra);
+            ClientConfig::from_lookup(&Overrides::default(), env(&pairs))
+        };
+        assert_eq!(
+            with(&[("CERBERUS_VAULT", "work")])
+                .unwrap()
+                .base_url
+                .as_str(),
+            "https://127.0.0.1:7373/vaults/work"
+        );
+        for same in ["default", "", "  "] {
+            assert_eq!(
+                with(&[("CERBERUS_VAULT", same)]).unwrap().base_url.as_str(),
+                "https://127.0.0.1:7373/",
+                "{same:?}"
+            );
+        }
+        // A flag wins over the environment.
+        let overrides = Overrides {
+            vault: Some("lab".to_owned()),
+            ..Overrides::default()
+        };
+        let cfg = ClientConfig::from_lookup(
+            &overrides,
+            env(&[
+                ("CERBERUS_TOKEN", TOKEN),
+                ("CERBERUS_CA_PIN", "sha256/AAAA"),
+                ("CERBERUS_VAULT", "work"),
+                ("CERBERUS_URL", "https://vault.test:7373"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(cfg.base_url.as_str(), "https://vault.test:7373/vaults/lab");
+        for bad in ["Work", "a/b", "../x", "a b"] {
+            assert!(with(&[("CERBERUS_VAULT", bad)]).is_err(), "{bad}");
+        }
+        assert!(
+            with(&[
+                ("CERBERUS_VAULT", "work"),
+                ("CERBERUS_URL", "https://h:1/v")
+            ])
+            .is_err()
+        );
     }
 
     #[test]

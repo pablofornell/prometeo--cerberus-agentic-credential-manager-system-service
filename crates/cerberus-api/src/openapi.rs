@@ -49,10 +49,10 @@ impl Modify for BearerAuth {
         routes::health, routes::status, routes::resolve, routes::catalog, routes::create_item,
         routes::delete_item, routes::reveal, routes::totp, routes::ssh_prepare,
         routes::create_session, routes::create_request, routes::get_request,
-        routes::request_events, routes::release_lease
+        routes::request_events, routes::release_lease, crate::vaults::list_vaults
     ),
     components(schemas(
-        WireSecret, WebLoginSecret, ApiKeySecret, SshKeySecret, SessionTokenSecret,
+        crate::vaults::VaultListItem, crate::vaults::VaultListResponse, WireSecret, WebLoginSecret, ApiKeySecret, SshKeySecret, SessionTokenSecret,
         BrowserSessionSecret, DatabaseSecret, CloudSecret, CertificateSecret, EnvBundleSecret,
         NoteSecret, RustdeskSecret, SessionPayload, TotpSeedInput, CandidatesBody, ErrorResponse, ErrorBody,
         ErrorCode, ErrorDetails, FieldProblem, NoMatchHints

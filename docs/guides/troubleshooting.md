@@ -15,6 +15,8 @@ the end of this page.
 | `the service URL must use https (plain HTTP is refused)` | `http://` in `CERBERUS_URL` | Use `https://` |
 | `certificate pin mismatch` | The server certificate chain is not the one you pinned. This happens after a new vault, a restore of another vault, a new CA, or a custom certificate | Export the CA again from the app, and update `CERBERUS_CA_FILE` or the pin. If the owner loaded a custom certificate, pin its chain instead of the local CA |
 | `TLS handshake failed: ...` | The client does not speak TLS 1.3, or it does not trust the CA | Cerberus accepts TLS 1.3 only. Update the client, and check the CA file |
+| `404 route_not_found` on `/vaults/<name>/...` | The server has no vault of that name (or the name is not valid: `a-z`, `0-9`, `-`) | `cerberusd vault list` on the server. Check `CERBERUS_VAULT` and keep `CERBERUS_URL` without a path |
+| `423 vault_locked` when you set up or enrol a named vault | The default vault is locked: the CA that signs the client certificate is sealed in it | `cerberusd unlock`, then repeat |
 | `403 origin_refused` | The host in the URL is not a name of the certificate | Use `127.0.0.1`, or a name listed in the certificate. For the daemon, add the name to `host_names` |
 | Daemon cannot be reached from a LAN address | The systemd unit allows only loopback (`IPAddressDeny=any`, `IPAddressAllow=localhost`), or the bind is loopback | Edit the unit as the [daemon guide](cerberusd.md#1-install) says. A LAN bind also needs `require_mtls` |
 | Settings refuse a LAN address (`a LAN address needs a client certificate on every active key`) | Some active key has no client certificate requirement | Require a client certificate on every active key, or keep the bind on loopback |

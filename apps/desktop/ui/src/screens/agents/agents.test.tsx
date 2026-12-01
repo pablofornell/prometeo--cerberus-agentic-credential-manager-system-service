@@ -4,7 +4,7 @@ import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { mockError } from "../../ipc/mock/core";
 import { renderApp } from "../../test/renderApp";
-import { FAKE_TOKEN } from "../../ipc/mock/fixtures";
+import { FAKE_TOKEN, LOCAL_CA_PIN, MOCK_PROFILE } from "../../ipc/mock/fixtures";
 import { recordedHandlers } from "./testkit";
 
 const dialogs = vi.hoisted(() => ({ pickDirectory: vi.fn<() => Promise<string | null>>() }));
@@ -187,5 +187,142 @@ describe("Agents screen: client certificate", () => {
     renderApp({ path: "/agents", role: "viewer", handlers: viewer.handlers });
     await screen.findByRole("heading", { level: 2, name: "QA runner" });
     expect(screen.queryByRole("button", { name: /Issue client certificate/ })).toBeNull();
+  });
+});
+
+describe("Agents screen: agent setup prompt", () => {
+  const promptText = () => screen.findByTestId("agent-prompt").then((node) => node.textContent ?? "");
+
+  it("shows a prompt with the server address, the CA pin and the agent, and copies it", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    const text = await promptText();
+    expect(text).toContain("https://127.0.0.1:7373");
+    expect(text).toContain(LOCAL_CA_PIN);
+    expect(text).toContain("QA runner (agent-qa)");
+    expect(text).toContain("CERBERUS_TOKEN_FILE");
+    expect(text).toContain("vault_status");
+    expect(text).toContain("Never print");
+    // The token is never in it, and the page does not hold a token either.
+    expect(text).not.toContain(FAKE_TOKEN);
+    expect(text).not.toMatch(/cvt_[0-9a-f-]{8,}/);
+    expect(document.body.textContent).not.toContain(FAKE_TOKEN);
+
+    // The preview is clamped until the person opens it.
+    const toggle = zone.getByRole("button", { name: "Show full prompt" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(zone.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(zone.getByRole("button", { name: "Copy prompt" }));
+    expect(await screen.findByText("Prompt copied. It holds no token.")).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(text);
+  });
+
+  it("switches between Claude Code, other MCP clients and the CLI", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    expect(await promptText()).toContain(".mcp.json");
+    expect(zone.getByRole("tab", { name: "Claude Code" })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(zone.getByRole("tab", { name: "Other MCP clients" }));
+    const mcp = await promptText();
+    expect(mcp).toContain("https://127.0.0.1:7373/mcp");
+    expect(mcp).toContain(LOCAL_CA_PIN);
+
+    await user.click(zone.getByRole("tab", { name: "CLI and scripts" }));
+    const cli = await promptText();
+    expect(cli).toContain(`export CERBERUS_URL=https://127.0.0.1:7373`);
+    expect(cli).toContain(`export CERBERUS_CA_PIN=${LOCAL_CA_PIN}`);
+    expect(cli).toContain("cerberus run");
+    await user.click(zone.getByRole("button", { name: "Copy prompt" }));
+    expect(await navigator.clipboard.readText()).toBe(cli);
+  });
+
+  it("follows the agent that is picked", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    await screen.findByRole("heading", { level: 2, name: "QA runner" });
+    expect(await promptText()).toContain("QA runner (agent-qa)");
+    await user.click(screen.getByRole("button", { name: /Release bot/ }));
+    await waitFor(async () => expect(await promptText()).toContain("Release bot (agent-rel)"));
+    expect(await promptText()).not.toContain("QA runner");
+  });
+
+  it("is on the empty screen too, and a viewer can copy it", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers({ agent_list: () => [] });
+    renderApp({ path: "/agents", role: "viewer", handlers });
+    expect(await screen.findByRole("heading", { name: "No agents yet" })).toBeInTheDocument();
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    const text = await promptText();
+    expect(text).toContain(LOCAL_CA_PIN);
+    expect(text).not.toContain("Your agent in Cerberus");
+    await user.click(zone.getByRole("button", { name: "Copy prompt" }));
+    expect(await navigator.clipboard.readText()).toBe(text);
+  });
+
+  it("uses the address and the pin of the remote server in remote mode", async () => {
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers, remote: true });
+    await screen.findByRole("region", { name: "Agent setup prompt" });
+    const text = await promptText();
+    expect(text).toContain(MOCK_PROFILE.url);
+    expect(text).toContain(MOCK_PROFILE.ca_pin);
+    expect(text).not.toContain(LOCAL_CA_PIN);
+    // The default vault adds nothing.
+    expect(text).not.toContain("CERBERUS_VAULT");
+  });
+
+  it("names the vault of a named-vault profile in every client prompt", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers, remote: { vault: "work" }, profiles: [{ ...MOCK_PROFILE, vault: "work", active: true }] });
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    const claude = await promptText();
+    expect(claude).toContain("- Vault: work (set CERBERUS_VAULT=work");
+    expect(claude).toContain('"CERBERUS_VAULT": "work"');
+    await user.click(zone.getByRole("tab", { name: "Other MCP clients" }));
+    expect(await promptText()).toContain(`${MOCK_PROFILE.url}/vaults/work/mcp`);
+    await user.click(zone.getByRole("tab", { name: "CLI and scripts" }));
+    expect(await promptText()).toContain("export CERBERUS_VAULT=work");
+  });
+
+  it("shows an error with a retry when the address cannot be read", async () => {
+    const { handlers } = recordedHandlers({
+      network_status: () => {
+        throw mockError("internal", "no listener");
+      },
+    });
+    renderApp({ path: "/agents", handlers });
+    expect(await screen.findByRole("heading", { name: "Cannot load the server address" })).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-prompt")).toBeNull();
+  });
+
+  it("offers the prompt in the token dialog, without the token", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    await user.click(await screen.findByRole("button", { name: "Rotate key cvt_…a3f9" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Rotate key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Copy the new token now" });
+    await user.click(await within(dialog).findByRole("button", { name: "Copy setup prompt" }));
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain("https://127.0.0.1:7373");
+    expect(copied).toContain(LOCAL_CA_PIN);
+    expect(copied).not.toContain(FAKE_TOKEN);
+  });
+
+  it("has no axe violations", async () => {
+    const { handlers } = recordedHandlers();
+    const { container } = renderApp({ path: "/agents", handlers });
+    await screen.findByRole("region", { name: "Agent setup prompt" });
+    await promptText();
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

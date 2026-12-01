@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cerberus_crypto::SecretString;
+use cerberus_types::Environment;
 use zeroize::Zeroizing;
 
 use super::guard::guard_cell;
@@ -224,6 +225,11 @@ fn row_of(workspace: &str, item: &RevealedItem) -> Result<Vec<Cell>, CoreError> 
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or(CoreError::Corrupt)?;
+    // A named `other` environment is written as `other:<name>`; an import reads it back.
+    let env = match s.environment_name.as_deref() {
+        Some(name) if s.environment == Environment::Other => format!("{env}:{name}"),
+        _ => env,
+    };
     let v = values(&item.payload, &s.custom)?;
     let url = if v.url.is_empty() {
         cell(s.target.as_deref().unwrap_or(""))
@@ -306,6 +312,7 @@ mod tests {
             category: "Fake".to_owned(),
             tags: vec!["one".to_owned(), "two".to_owned()],
             environment: Environment::Staging,
+            environment_name: None,
             workspace: "shop".to_owned(),
             target: Some("https://fallback.example".to_owned()),
             created_by: "operator:fake".to_owned(),
@@ -370,6 +377,23 @@ mod tests {
         assert!(row["totp"].starts_with("otpauth://totp/"));
         assert!(row["totp"].contains("algorithm=SHA256&digits=8&period=60"));
         assert_eq!(row["extra"], "");
+    }
+
+    #[test]
+    fn a_named_other_environment_is_written_as_other_colon_name() {
+        let note = |name: Option<&str>| {
+            let mut item = revealed(
+                ItemKind::Note,
+                Payload::Note {
+                    text: secret("fake body"),
+                },
+            );
+            item.1.summary.environment = Environment::Other;
+            item.1.summary.environment_name = name.map(str::to_owned);
+            item
+        };
+        assert_eq!(one_row(note(None))["environment"], "other");
+        assert_eq!(one_row(note(Some("qa")))["environment"], "other:qa");
     }
 
     #[test]

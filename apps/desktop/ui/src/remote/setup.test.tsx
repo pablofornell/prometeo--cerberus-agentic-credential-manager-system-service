@@ -107,6 +107,33 @@ describe("set up a new server: the code step", () => {
     expect(within(dialog).getByRole("button", { name: "Check server" })).toBeInTheDocument();
   });
 
+  it("names the vault of a code for a named vault, and stores the profile with it", async () => {
+    const user = userEvent.setup();
+    const { mock } = renderApp({ state: "no_vault", path: "/unlock", handlers: all });
+    const dialog = await openDialog(user);
+    await check(user, dialog, codeFor("vault-work"));
+    await within(dialog).findByText("Server found. It waits for its first client.");
+    expect(within(dialog).getByTestId("setup-vault")).toHaveTextContent("This will create the vault work on the server.");
+    expect(within(dialog).getByText("Vault")).toBeInTheDocument();
+    expect(await axe(dialog)).toHaveNoViolations();
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await within(dialog).findByRole("heading", { name: "Create the first owner" });
+    expect(within(dialog).getByText("Setting up the vault work on https://vault.example.test:7373")).toBeInTheDocument();
+    await user.click(await fillOwner(user, dialog));
+    await within(dialog).findByRole("heading", { name: "Save your recovery key" });
+    expect(mock.profiles[0].vault).toBe("work");
+  });
+
+  it("shows no vault line for the first vault of a server", async () => {
+    const user = userEvent.setup();
+    renderApp({ state: "no_vault", path: "/unlock", handlers: all });
+    const dialog = await openDialog(user);
+    await check(user, dialog, MOCK_SETUP_CODE);
+    await within(dialog).findByText("Server found. It waits for its first client.");
+    expect(within(dialog).queryByTestId("setup-vault")).toBeNull();
+    expect(within(dialog).queryByText("Vault")).toBeNull();
+  });
+
   it.each([
     ["down", "Cannot reach the server", /Behind SSH, open the tunnel/, "remote_unreachable"],
     ["wrong", "This is not the server of that code", /cerberusd restarted and made a new one/, "setup_wrong_server"],

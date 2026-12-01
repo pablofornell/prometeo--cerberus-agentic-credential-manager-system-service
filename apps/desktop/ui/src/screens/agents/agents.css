@@ -58,3 +58,15 @@
 .detail .grants li:last-child { padding-bottom: 0; border-bottom: 0; }
 .detail .grants li > p { flex: 1; }
 @media (max-width: 1360px) { .agents { grid-template-columns: 1fr; } }
+
+/* Agent setup prompt: a clamped preview of text for an agent; "Show full prompt" opens the rest. */
+.prompt-panel { margin-bottom: var(--s-5); }
+/* Under the empty state the panel takes a reading width (the empty state is a centered column), not the page's. */
+.state-block + .prompt-panel { max-width: 880px; margin-inline: auto; }
+.prompt-intro { padding: var(--s-3) var(--s-4_5); }
+.prompt-wrap { position: relative; }
+.prompt-pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
+.prompt-wrap.clamped .prompt-pre { max-height: clamp(96px, 16vh, 168px); overflow-y: hidden; }
+.prompt-wrap.clamped::after { content: ""; position: absolute; inset: auto 0 0 0; height: 56px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--c-bg-sunken)); }
+.prompt-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3) var(--s-2) var(--s-3); border-top: 1px solid var(--hair); }
+.token-hint { margin: 0; }

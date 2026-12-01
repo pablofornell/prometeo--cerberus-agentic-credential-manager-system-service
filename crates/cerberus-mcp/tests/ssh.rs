@@ -50,6 +50,7 @@ async fn ssh_prepare_gives_the_same_socket_and_fields_as_rest() {
                 category: "SSH key".to_owned(),
                 tags: vec![],
                 environment: Environment::Dev,
+                environment_name: None,
                 target: Some("build-01".to_owned()),
                 custom,
                 expires_at: None,

@@ -180,6 +180,7 @@ pub fn input(ws: WorkspaceId, title: &str, payload: Payload) -> ItemInput {
         category: "Web login".to_owned(),
         tags: vec!["fake".to_owned()],
         environment: Environment::Staging,
+        environment_name: None,
         target: Some("https://shop.example.test".to_owned()),
         custom: BTreeMap::new(),
         expires_at: None,

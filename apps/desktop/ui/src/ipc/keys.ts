@@ -6,6 +6,10 @@ export const qk = {
     operators: () => ["vault", "operators"] as const,
     /** `remote_status`: the backend mode and the stored remote profiles. Kept at a lock (no vault data). */
     remote: () => ["vault", "remote"] as const,
+    /** `usb_key_list`: the USB access key setting and its keys. Works while sealed. */
+    usb: () => ["vault", "usb"] as const,
+    /** `usb_key_scan`: the drives that hold a key of this vault. Polled on the unlock screen only. */
+    usbScan: () => ["vault", "usb", "scan"] as const,
   },
   requests: {
     all: () => ["requests"] as const,

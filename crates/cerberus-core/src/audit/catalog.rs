@@ -51,8 +51,9 @@ macro_rules! catalog {
 catalog! {
     VaultCreate, "vault.create", Some("vault"), "A new vault was created.";
     VaultUnlock, "vault.unlock", Some("vault"), "The vault was unlocked with an operator passphrase.";
-    VaultUnlockFailed, "vault.unlock_failed", Some("vault"), "An unlock attempt failed (wrong passphrase or recovery key).";
+    VaultUnlockFailed, "vault.unlock_failed", Some("vault"), "An unlock attempt failed (wrong passphrase, recovery key or USB key).";
     VaultUnlockRecovery, "vault.unlock_recovery", Some("vault"), "The vault was unlocked with the recovery key.";
+    VaultUnlockUsb, "vault.unlock_usb", Some("vault"), "The vault was unlocked with a USB access key.";
     VaultLock, "vault.lock", Some("vault"), "The vault was locked. details.reason says why.";
     VaultPanic, "vault.panic", Some("vault"), "Panic: keys dropped and all leases revoked at once.";
     VaultHeaderMismatch, "vault.header_mismatch", Some("vault"), "The header MAC check failed at unlock.";
@@ -61,6 +62,8 @@ catalog! {
     OperatorRoleChange, "operator.role_change", Some("operator"), "An operator role was changed.";
     OperatorPhraseChange, "operator.phrase_change", Some("operator"), "An operator passphrase was changed.";
     RecoveryRotate, "recovery.rotate", Some("vault"), "The recovery key was replaced.";
+    UsbKeyCreate, "usb_key.create", Some("usb_key"), "A USB access key was made (a key slot added). The key file is written by the app.";
+    UsbKeyRemove, "usb_key.remove", Some("usb_key"), "A USB access key was removed (its key slot deleted), so the stick no longer opens the vault.";
     WorkspaceCreate, "workspace.create", Some("workspace"), "A workspace was created.";
     WorkspaceUpdate, "workspace.update", Some("workspace"), "A workspace was changed.";
     WorkspaceDelete, "workspace.delete", Some("workspace"), "A workspace was deleted.";

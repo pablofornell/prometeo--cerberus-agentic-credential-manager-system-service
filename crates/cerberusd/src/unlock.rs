@@ -6,7 +6,9 @@
 //! request is one JSON line. An unlock is `{"operator": "<label or null>", "phrase": "..."}` (the `op`
 //! field is optional and defaults to `unlock`, so old clients keep working). The admin requests are
 //! `{"op": "admin_enroll", "owner", "operator", "label", "url", "phrase"}`, `{"op": "admin_list"}` and
-//! `{"op": "admin_revoke", "id"}`. A reply is one JSON line. The phrase is never logged.
+//! `{"op": "admin_revoke", "id"}`. Every request may name a `vault` (ADR-0036): the named vault it is for; without
+//! it, the default vault. The vault ops are `vault_create`, `vault_list` and `vault_remove`. A reply is one JSON
+//! line. The phrase is never logged.
 
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -65,6 +67,14 @@ pub enum Op {
     AdminList,
     /// Revoke an enrolment.
     AdminRevoke,
+    /// Make a named vault wait for its first client (`vault`).
+    VaultCreate,
+    /// List the vaults of the server.
+    VaultList,
+    /// Take a named vault out of service (`vault`) and move its folder to the removed folder.
+    VaultRemove,
+    /// Lock a vault now (the default one, or `vault`).
+    Lock,
 }
 
 /// A request as the server reads it. It has no `Debug` on purpose: it holds the phrase.
@@ -91,6 +101,9 @@ struct Request {
     /// Revoke: the enrolment ID.
     #[serde(default)]
     id: Option<String>,
+    /// The named vault this request is for. `None` or `default`: the default vault (ADR-0036).
+    #[serde(default)]
+    vault: Option<String>,
 }
 
 /// The phrase goes straight into a `Zeroizing` string, so every path that drops the request wipes it
@@ -142,8 +155,8 @@ where
 }
 
 /// Room for the JSON of a request: a character takes at most six bytes when escaped.
-fn request_capacity(operator: Option<&str>, phrase: &str) -> usize {
-    64 + 6 * (operator.map_or(0, str::len) + phrase.len())
+fn request_capacity(operator: Option<&str>, phrase: &str, vault: Option<&str>) -> usize {
+    96 + 6 * (operator.map_or(0, str::len) + phrase.len() + vault.map_or(0, str::len))
 }
 
 /// The request line for the socket, in a buffer that is big enough from the start, so no grown copy
@@ -151,13 +164,17 @@ fn request_capacity(operator: Option<&str>, phrase: &str) -> usize {
 fn request_bytes(
     operator: Option<&str>,
     phrase: &Zeroizing<String>,
+    vault: Option<&str>,
 ) -> io::Result<Zeroizing<Vec<u8>>> {
-    let mut out = Zeroizing::new(Vec::with_capacity(request_capacity(operator, phrase)));
+    let mut out = Zeroizing::new(Vec::with_capacity(request_capacity(
+        operator, phrase, vault,
+    )));
     serde_json::to_writer(
         &mut *out,
         &RequestRef {
             operator,
             phrase: phrase.as_str(),
+            vault,
         },
     )
     .map_err(io::Error::other)?;
@@ -170,6 +187,8 @@ fn request_bytes(
 struct RequestRef<'a> {
     operator: Option<&'a str>,
     phrase: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault: Option<&'a str>,
 }
 
 /// A reply, from either side. `Debug` does not print the bundle key.
@@ -192,10 +211,13 @@ pub struct Reply {
     /// The enrolments (`admin_list`).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub clients: Option<Vec<AdminClient>>,
+    /// The vaults (`vault_list`). Boxed so that `Reply`, the error of many functions here, stays small.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub vaults: Option<Box<Vec<crate::vaults::VaultSummary>>>,
 }
 
 impl Reply {
-    fn success(operator: String) -> Self {
+    pub(crate) fn success(operator: String) -> Self {
         Self {
             ok: true,
             operator: Some(operator),
@@ -203,7 +225,7 @@ impl Reply {
         }
     }
 
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             ok: true,
             operator: None,
@@ -211,10 +233,11 @@ impl Reply {
             message: None,
             bundle: None,
             clients: None,
+            vaults: None,
         }
     }
 
-    fn failure(code: &str, message: &str) -> Self {
+    pub(crate) fn failure(code: &str, message: &str) -> Self {
         Self {
             ok: false,
             error: Some(code.to_owned()),
@@ -266,16 +289,36 @@ pub async fn bind(data_dir: &Path) -> Result<UnixListener, DaemonError> {
     Ok(listener)
 }
 
-/// What the socket handler shares: the core, the admin state when the admin API is on, and the
-/// data directory (for the registry file when it is off).
+/// The vault a socket request is for: its core, its admin state when the admin API is on, and its folder (for the
+/// registry file when the admin API is off).
 #[derive(Clone)]
-pub struct SocketContext {
+pub struct Target {
     /// The vault service.
     pub core: VaultService,
     /// The admin state, when `[admin] enabled = true`.
     pub admin: Option<Arc<AdminState>>,
-    /// The data directory.
+    /// The folder of the vault: the data directory for the default vault.
     pub data_dir: PathBuf,
+}
+
+/// What the socket handler shares: the default vault, and the named vaults of the daemon (ADR-0036).
+#[derive(Clone)]
+pub struct SocketContext {
+    /// The default vault.
+    pub default: Target,
+    /// The named vaults.
+    pub vaults: crate::vaults::Vaults,
+}
+
+impl SocketContext {
+    /// The vault a request names: the default vault for `None` or `default`.
+    fn target(&self, vault: Option<&str>) -> Result<Target, Reply> {
+        match cerberus_types::vault_name::parse_vault_choice(vault) {
+            Ok(None) => Ok(self.default.clone()),
+            Ok(Some(name)) => self.vaults.target(&name),
+            Err(error) => Err(invalid(&error.to_string())),
+        }
+    }
 }
 
 /// Accepts socket requests until the task is aborted.
@@ -299,7 +342,6 @@ pub async fn accept_loop(listener: UnixListener, context: SocketContext) {
 }
 
 async fn handle(stream: UnixStream, context: &SocketContext) -> io::Result<()> {
-    let core = &context.core;
     let peer = stream.peer_cred()?;
     if peer.uid() != rustix::process::getuid().as_raw() {
         tracing::warn!(uid = peer.uid(), "unlock refused: another user");
@@ -313,12 +355,7 @@ async fn handle(stream: UnixStream, context: &SocketContext) -> io::Result<()> {
         .and_then(|line| serde_json::from_slice::<Request>(&line).ok());
     // The line is wiped here, before the slow unlock starts.
     let reply = match request {
-        Some(request) => match request.op {
-            Op::Unlock => unlock(core, request, context.admin.is_some()).await,
-            Op::AdminEnroll => admin_enroll(core, context.admin.as_deref(), request).await,
-            Op::AdminList => admin_list(context),
-            Op::AdminRevoke => admin_revoke(context, request).await,
-        },
+        Some(request) => answer(context, request).await,
         None => Reply::failure(
             ErrorCode::InvalidRequest.as_str(),
             "send one JSON line with operator and phrase",
@@ -330,6 +367,70 @@ async fn handle(stream: UnixStream, context: &SocketContext) -> io::Result<()> {
     drop(reply);
     write.write_all(&out).await?;
     write.write_all(b"\n").await
+}
+
+/// The reply to one parsed request.
+async fn answer(context: &SocketContext, request: Request) -> Reply {
+    match request.op {
+        Op::VaultList => return context.vaults.list_reply().await,
+        Op::VaultCreate => return vault_create(context, &request).await,
+        Op::VaultRemove => return vault_remove(context, &request).await,
+        Op::Unlock | Op::AdminEnroll | Op::AdminList | Op::AdminRevoke | Op::Lock => {}
+    }
+    let target = match context.target(request.vault.as_deref()) {
+        Ok(target) => target,
+        Err(reply) => return reply,
+    };
+    match request.op {
+        Op::AdminEnroll => admin_enroll(&target, &context.default.core, request).await,
+        Op::AdminList => admin_list(&target),
+        Op::AdminRevoke => admin_revoke(&target, request).await,
+        Op::Lock => lock(&target.core).await,
+        _ => unlock(&target.core, request, target.admin.is_some()).await,
+    }
+}
+
+/// `lock`: locks the vault now, as the idle lock does.
+async fn lock(core: &VaultService) -> Reply {
+    match core.lock(cerberus_types::LockReason::Manual).await {
+        Ok(()) => Reply::empty(),
+        Err(error) => refused_with("lock refused", &error),
+    }
+}
+
+/// `vault_create`: a named vault that waits for its first client; the reply holds no secret (the setup code is in
+/// the file `cerberusd setup-code --vault` reads).
+async fn vault_create(context: &SocketContext, request: &Request) -> Reply {
+    let Some(name) = request.vault.as_deref() else {
+        return invalid("send the vault name");
+    };
+    match context.vaults.create(name).await {
+        Ok(()) => {
+            tracing::warn!(
+                vault = name,
+                "named vault created and waiting for its first client"
+            );
+            Reply::empty()
+        }
+        Err(reply) => reply,
+    }
+}
+
+/// `vault_remove`: the vault must be locked (or not made yet). Its folder moves to the removed folder.
+async fn vault_remove(context: &SocketContext, request: &Request) -> Reply {
+    let Some(name) = request.vault.as_deref() else {
+        return invalid("send the vault name");
+    };
+    match context.vaults.remove(name).await {
+        Ok(moved) => {
+            tracing::warn!(vault = name, moved_to = %moved.display(), "named vault removed");
+            Reply {
+                message: Some(moved.display().to_string()),
+                ..Reply::empty()
+            }
+        }
+        Err(reply) => reply,
+    }
 }
 
 fn invalid(message: &str) -> Reply {
@@ -365,12 +466,14 @@ async fn unlock(core: &VaultService, mut request: Request, approvals: bool) -> R
 /// `admin_enroll` (ADR-0034 point 3): the vault must be unlocked (the CA key is sealed otherwise),
 /// an owner's phrase is checked (it counts in the unlock back-off), then a client certificate is
 /// signed, the enrolment is saved in the registry and audited, and the bundle goes back.
-async fn admin_enroll(
-    core: &VaultService,
-    admin: Option<&AdminState>,
-    mut request: Request,
-) -> Reply {
-    let Some(admin) = admin else {
+async fn admin_enroll(target: &Target, ca: &VaultService, mut request: Request) -> Reply {
+    let core = &target.core;
+    let vault = request.vault.as_deref().and_then(|name| {
+        cerberus_types::vault_name::parse_vault_choice(Some(name))
+            .ok()
+            .flatten()
+    });
+    let Some(admin) = target.admin.as_deref() else {
         return Reply::failure(
             ErrorCode::Unavailable.as_str(),
             "the admin API is off: set [admin] enabled = true in cerberusd.toml and restart",
@@ -390,6 +493,12 @@ async fn admin_enroll(
         return Reply::failure(
             ErrorCode::VaultLocked.as_str(),
             "the vault is sealed: run cerberusd unlock first (the CA key is sealed until then)",
+        );
+    }
+    if ca.state() != VaultStateKind::Unlocked {
+        return Reply::failure(
+            ErrorCode::VaultLocked.as_str(),
+            "the default vault is sealed: run cerberusd unlock first (the server CA that signs the certificate of this device is sealed in it)",
         );
     }
     let operators = match core.list_operators().await {
@@ -441,7 +550,13 @@ async fn admin_enroll(
             None => return invalid("no operator has this label"),
         },
     };
-    match enrol_client(core, admin, &ctx, label, url, operator).await {
+    let who = EnrolWho {
+        label,
+        url,
+        operator,
+        vault,
+    };
+    match enrol_client(ca, core, admin, &ctx, who).await {
         Ok(bundle) => Reply {
             operator: Some(owner_label),
             bundle: Some(Box::new(bundle)),
@@ -455,15 +570,20 @@ async fn admin_enroll(
 /// checked who may enrol: `cerberusd admin enroll` checks an owner passphrase, the first-time setup has just made the
 /// vault (ctx is its owner).
 pub(crate) async fn enrol_client(
+    ca: &VaultService,
     core: &VaultService,
     admin: &AdminState,
     ctx: &OperatorContext,
-    label: String,
-    url: String,
-    operator: OperatorId,
+    who: EnrolWho,
 ) -> Result<AdminBundle, Reply> {
+    let EnrolWho {
+        label,
+        url,
+        operator,
+        vault,
+    } = who;
     let now = core.clock().now();
-    let (bundle, cert_der) = issue_bundle(core, label.clone(), url, operator, now).await?;
+    let (bundle, cert_der) = issue_bundle(ca, label.clone(), url, operator, vault, now).await?;
     let entry = AdminClient::enrolled(
         bundle.id,
         label.clone(),
@@ -491,7 +611,19 @@ pub(crate) async fn enrol_client(
     Ok(bundle)
 }
 
-/// Signs a client certificate with the vault CA and builds the bundle; also gives the certificate
+/// Who an enrolment is for.
+pub(crate) struct EnrolWho {
+    /// The label of the enrolment.
+    pub label: String,
+    /// The URL the desktop reaches the server at.
+    pub url: String,
+    /// The operator the enrolment is bound to.
+    pub operator: OperatorId,
+    /// The named vault the enrolment is for; `None` for the default vault.
+    pub vault: Option<String>,
+}
+
+/// Signs a client certificate with the server CA (`ca`, the default vault) and builds the bundle; also gives the certificate
 /// (DER) for the registry hash. The bundle is checked as the desktop will check it, so a bad URL
 /// fails here and not at import.
 async fn issue_bundle(
@@ -499,6 +631,7 @@ async fn issue_bundle(
     label: String,
     url: String,
     operator: OperatorId,
+    vault: Option<String>,
     now: jiff::Timestamp,
 ) -> Result<(AdminBundle, Vec<u8>), Reply> {
     let internal = |error: &dyn std::fmt::Display| {
@@ -531,6 +664,7 @@ async fn issue_bundle(
         client_cert_pem: issued.cert_pem(),
         client_key_pem: WireSecret::new(issued.key_pem()),
         not_after: issued.not_after,
+        vault,
     };
     bundle
         .check(now)
@@ -539,10 +673,10 @@ async fn issue_bundle(
 }
 
 /// `admin_list`: from the live registry, or from the file when the admin API is off.
-fn admin_list(context: &SocketContext) -> Reply {
-    let clients = match &context.admin {
+fn admin_list(target: &Target) -> Reply {
+    let clients = match &target.admin {
         Some(admin) => admin.clients(),
-        None => match AdminClients::load(&registry_path(&context.data_dir)) {
+        None => match AdminClients::load(&registry_path(&target.data_dir)) {
             Ok(clients) => clients,
             Err(error) => {
                 return Reply::failure(ErrorCode::Internal.as_str(), &error.to_string());
@@ -557,7 +691,7 @@ fn admin_list(context: &SocketContext) -> Reply {
 
 /// `admin_revoke` (ADR-0034 point 3.6). No phrase: it only removes power. With the admin API on, the
 /// sessions of the enrolment end at once; with it off, the file is edited and the revoke audited.
-async fn admin_revoke(context: &SocketContext, request: Request) -> Reply {
+async fn admin_revoke(context: &Target, request: Request) -> Reply {
     let Some(id) = request
         .id
         .as_deref()
@@ -704,10 +838,26 @@ pub async fn unlock_with<R>(
 where
     R: FnOnce(&str) -> io::Result<String>,
 {
+    unlock_vault_with(socket, None, operator, read_phrase).await
+}
+
+/// As [`unlock_with`], for the named vault `vault` (`None`: the default vault).
+///
+/// # Errors
+/// As [`unlock_with`].
+pub async fn unlock_vault_with<R>(
+    socket: &Path,
+    vault: Option<&str>,
+    operator: Option<&str>,
+    read_phrase: R,
+) -> Result<String, UnlockError>
+where
+    R: FnOnce(&str) -> io::Result<String>,
+{
     let phrase = Zeroizing::new(read_phrase("Passphrase: ").map_err(UnlockError::Prompt)?);
     let stream = connect(socket).await?;
     let (read, mut write) = stream.into_split();
-    let out = request_bytes(operator, &phrase).map_err(UnlockError::Socket)?;
+    let out = request_bytes(operator, &phrase, vault).map_err(UnlockError::Socket)?;
     write.write_all(&out).await.map_err(UnlockError::Socket)?;
     let mut line = Zeroizing::new(String::new());
     BufReader::new(read.take(MAX_REQUEST_BYTES))
@@ -908,10 +1058,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ctx.role, OperatorRole::Viewer, "the header MAC failed");
-        let admin = AdminState::new(
+        let admin = Arc::new(AdminState::new(
             AdminClients::default(),
             cerberus_api::AdminLimits::default(),
-        );
+        ));
+        let target = Target {
+            core: core.clone(),
+            admin: Some(Arc::clone(&admin)),
+            data_dir: dir.path().to_path_buf(),
+        };
         let request: Request = serde_json::from_value(serde_json::json!({
             "op": "admin_enroll",
             "owner": "ops",
@@ -920,7 +1075,7 @@ mod tests {
             "phrase": VIEWER_PHRASE,
         }))
         .unwrap();
-        let reply = admin_enroll(&core, Some(&admin), request).await;
+        let reply = admin_enroll(&target, &core, request).await;
         assert!(!reply.ok, "{reply:?}");
         assert_eq!(reply.error.as_deref(), Some("forbidden"));
         assert!(reply.bundle.is_none());
@@ -930,12 +1085,15 @@ mod tests {
     #[test]
     fn aud20_the_client_request_is_written_without_growing_the_buffer() {
         let phrase = Zeroizing::new("fake \"quoted\" phrase".to_owned());
-        let out = request_bytes(Some("owner"), &phrase).unwrap();
+        let out = request_bytes(Some("owner"), &phrase, None).unwrap();
         let start = out.capacity();
         assert!(out.ends_with(b"\n"));
         let parsed: Request = serde_json::from_slice(&out).unwrap();
         assert_eq!(parsed.phrase.unwrap().as_str(), phrase.as_str());
         assert_eq!(start, out.capacity());
-        assert_eq!(out.capacity(), request_capacity(Some("owner"), &phrase));
+        assert_eq!(
+            out.capacity(),
+            request_capacity(Some("owner"), &phrase, None)
+        );
     }
 }

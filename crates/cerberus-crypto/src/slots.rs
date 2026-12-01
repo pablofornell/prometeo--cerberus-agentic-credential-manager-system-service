@@ -4,21 +4,26 @@ use cerberus_types::{KeySlotId, OperatorRole, VaultId};
 
 use crate::envelope::{Aad, Purpose, open, seal};
 use crate::error::CryptoError;
-use crate::kdf::{KdfParams, derive_passphrase_kek, derive_recovery_kek, normalize_phrase};
+use crate::kdf::{
+    KdfParams, derive_passphrase_kek, derive_recovery_kek, derive_usb_kek, normalize_phrase,
+};
 use crate::keytree::key_from_plain;
 use crate::mac::SlotMacInput;
 use crate::phrase::meets_phrase_policy;
 use crate::random;
 use crate::recovery::RecoveryKey;
 use crate::secret::{SecretString, Vmk};
+use crate::usbkey::UsbKey;
 
 /// `key_slots.kind` of a passphrase slot.
 pub const KIND_PASSPHRASE: &str = "passphrase";
 /// `key_slots.kind` of the recovery slot.
 pub const KIND_RECOVERY: &str = "recovery";
+/// `key_slots.kind` of a USB key slot (ADR-0035).
+pub const KIND_USB_KEY: &str = "usb_key";
 /// `key_slots.kdf_alg` of a passphrase slot.
 pub const KDF_ARGON2ID: &str = "argon2id";
-/// `key_slots.kdf_alg` of the recovery slot.
+/// `key_slots.kdf_alg` of the recovery slot and of a USB key slot.
 pub const KDF_HKDF_SHA256: &str = "hkdf-sha256";
 
 /// KDF of a slot.
@@ -28,6 +33,9 @@ pub enum SlotKdf {
     Argon2id(KdfParams),
     /// Recovery slot.
     HkdfSha256,
+    /// USB key slot: the same algorithm as the recovery slot with its own HKDF label. The slot
+    /// kind (`usb_key`) tells the two apart in the file.
+    HkdfSha256Usb,
 }
 
 /// The stored crypto part of a slot. None of it is secret.
@@ -86,7 +94,7 @@ pub fn create_passphrase_slot(
 ///
 /// # Errors
 /// [`CryptoError::Integrity`] for a wrong phrase or changed slot data, [`CryptoError::SlotRule`]
-/// for a recovery slot, [`CryptoError::InvalidKdfParams`] for out-of-range costs.
+/// for a recovery or USB key slot, [`CryptoError::InvalidKdfParams`] for out-of-range costs.
 pub fn open_passphrase_slot(
     vault_id: &VaultId,
     slot_id: &KeySlotId,
@@ -140,6 +148,45 @@ pub fn open_recovery_slot(
     key_from_plain(plain.expose_secret()).map(Vmk)
 }
 
+/// Wraps the VMK under a USB key. A new random salt is used.
+///
+/// # Errors
+/// [`CryptoError::Rng`] or [`CryptoError::Kdf`].
+pub fn create_usb_key_slot(
+    vmk: &Vmk,
+    vault_id: &VaultId,
+    slot_id: &KeySlotId,
+    usb: &UsbKey,
+) -> Result<SlotMaterial, CryptoError> {
+    let salt = new_salt()?;
+    let kek = derive_usb_kek(usb, &salt)?;
+    let wrapped_vmk = seal(&kek, &slot_aad(vault_id, slot_id), vmk.0.expose_secret())?;
+    Ok(SlotMaterial {
+        kdf: SlotKdf::HkdfSha256Usb,
+        salt,
+        wrapped_vmk,
+    })
+}
+
+/// Opens a USB key slot.
+///
+/// # Errors
+/// [`CryptoError::Integrity`] for a wrong key or changed slot data, [`CryptoError::SlotRule`]
+/// for a passphrase or recovery slot.
+pub fn open_usb_key_slot(
+    vault_id: &VaultId,
+    slot_id: &KeySlotId,
+    usb: &UsbKey,
+    slot: &SlotMaterial,
+) -> Result<Vmk, CryptoError> {
+    if slot.kdf != SlotKdf::HkdfSha256Usb {
+        return Err(CryptoError::SlotRule);
+    }
+    let kek = derive_usb_kek(usb, &slot.salt)?;
+    let plain = open(&kek, &slot_aad(vault_id, slot_id), &slot.wrapped_vmk)?;
+    key_from_plain(plain.expose_secret()).map(Vmk)
+}
+
 /// One key slot: ID, role and crypto material.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeySlot {
@@ -158,13 +205,25 @@ impl KeySlot {
         self.material.kdf == SlotKdf::HkdfSha256
     }
 
-    /// `passphrase` or `recovery`.
+    /// True for a USB key slot.
+    #[must_use]
+    pub fn is_usb_key(&self) -> bool {
+        self.material.kdf == SlotKdf::HkdfSha256Usb
+    }
+
+    /// True for a slot that opens with a phrase (an operator).
+    #[must_use]
+    pub fn is_passphrase(&self) -> bool {
+        matches!(self.material.kdf, SlotKdf::Argon2id(_))
+    }
+
+    /// `passphrase`, `recovery` or `usb_key`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        if self.is_recovery() {
-            KIND_RECOVERY
-        } else {
-            KIND_PASSPHRASE
+        match self.material.kdf {
+            SlotKdf::Argon2id(_) => KIND_PASSPHRASE,
+            SlotKdf::HkdfSha256 => KIND_RECOVERY,
+            SlotKdf::HkdfSha256Usb => KIND_USB_KEY,
         }
     }
 
@@ -173,7 +232,7 @@ impl KeySlot {
     pub fn mac_input(&self) -> SlotMacInput<'_> {
         let (kdf_alg, kdf) = match &self.material.kdf {
             SlotKdf::Argon2id(params) => (KDF_ARGON2ID, Some(*params)),
-            SlotKdf::HkdfSha256 => (KDF_HKDF_SHA256, None),
+            SlotKdf::HkdfSha256 | SlotKdf::HkdfSha256Usb => (KDF_HKDF_SHA256, None),
         };
         SlotMacInput {
             id: &self.id,
@@ -187,12 +246,13 @@ impl KeySlot {
     }
 
     fn is_owner_passphrase(&self) -> bool {
-        !self.is_recovery() && self.role == OperatorRole::Owner
+        self.is_passphrase() && self.role == OperatorRole::Owner
     }
 }
 
 /// All key slots of one vault, with the slot rules of ADR-0009:
 /// at least one owner passphrase slot, at most one recovery slot, the recovery slot is owner.
+/// USB key slots (ADR-0035) are any number, all owner.
 #[derive(Clone, Debug)]
 pub struct KeySlotSet {
     vault_id: VaultId,
@@ -245,6 +305,11 @@ impl KeySlotSet {
         let ok = owners >= 1
             && recovery.len() <= 1
             && recovery.iter().all(|s| s.role == OperatorRole::Owner)
+            && self
+                .slots
+                .iter()
+                .filter(|s| s.is_usb_key())
+                .all(|s| s.role == OperatorRole::Owner)
             && ids.len() == self.slots.len();
         if ok {
             Ok(())
@@ -275,6 +340,11 @@ impl KeySlotSet {
     #[must_use]
     pub fn recovery(&self) -> Option<&KeySlot> {
         self.slots.iter().find(|s| s.is_recovery())
+    }
+
+    /// The USB key slots.
+    pub fn usb_keys(&self) -> impl Iterator<Item = &KeySlot> {
+        self.slots.iter().filter(|s| s.is_usb_key())
     }
 
     fn position(&self, id: &KeySlotId) -> Result<usize, CryptoError> {
@@ -328,6 +398,29 @@ impl KeySlotSet {
         Ok(())
     }
 
+    /// Adds a USB key slot (role owner). Any number of them may exist.
+    ///
+    /// # Errors
+    /// [`CryptoError::SlotRule`] when `id` is used already, or the errors of
+    /// [`create_usb_key_slot`].
+    pub fn add_usb_key(
+        &mut self,
+        vmk: &Vmk,
+        id: KeySlotId,
+        usb: &UsbKey,
+    ) -> Result<(), CryptoError> {
+        if self.get(&id).is_some() {
+            return Err(CryptoError::SlotRule);
+        }
+        let material = create_usb_key_slot(vmk, &self.vault_id, &id, usb)?;
+        self.slots.push(KeySlot {
+            id,
+            role: OperatorRole::Owner,
+            material,
+        });
+        Ok(())
+    }
+
     /// Removes a slot. The last owner passphrase slot cannot be removed.
     ///
     /// # Errors
@@ -351,7 +444,7 @@ impl KeySlotSet {
         let Some(slot) = self.slots.get_mut(index) else {
             return Err(CryptoError::SlotRule);
         };
-        if slot.is_recovery() {
+        if !slot.is_passphrase() {
             return Err(CryptoError::SlotRule);
         }
         let old = std::mem::replace(&mut slot.role, role);
@@ -378,7 +471,7 @@ impl KeySlotSet {
         params: KdfParams,
     ) -> Result<(), CryptoError> {
         let index = self.position(id)?;
-        if self.slots.get(index).is_none_or(KeySlot::is_recovery) {
+        if self.slots.get(index).is_none_or(|s| !s.is_passphrase()) {
             return Err(CryptoError::SlotRule);
         }
         let material = create_passphrase_slot(vmk, &self.vault_id, id, new_phrase, params)?;
@@ -416,6 +509,21 @@ impl KeySlotSet {
         let slot = self.get(id).ok_or(CryptoError::SlotRule)?;
         let vmk = open_passphrase_slot(&self.vault_id, &slot.id, phrase, &slot.material)?;
         Ok((vmk, slot.role))
+    }
+
+    /// Opens the VMK with the USB key of slot `id`. The role is always owner.
+    ///
+    /// # Errors
+    /// [`CryptoError::SlotRule`] for an unknown slot or a slot that is not a USB key slot,
+    /// [`CryptoError::Integrity`] for a wrong key.
+    pub fn unlock_usb_key(
+        &self,
+        id: &KeySlotId,
+        usb: &UsbKey,
+    ) -> Result<(Vmk, OperatorRole), CryptoError> {
+        let slot = self.get(id).ok_or(CryptoError::SlotRule)?;
+        let vmk = open_usb_key_slot(&self.vault_id, &slot.id, usb, &slot.material)?;
+        Ok((vmk, OperatorRole::Owner))
     }
 
     /// Opens the VMK with the recovery key. The role is always owner (ADR-0009 point 4).

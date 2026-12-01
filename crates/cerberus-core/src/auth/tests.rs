@@ -480,8 +480,8 @@ fn new5_the_failure_table_stays_bounded() {
         let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
         let _ = env.table.check(&input(&bad, ip), now);
     }
-    assert!(env.table.failures.tracked() <= limits::MAX_SOURCES + 1);
-    assert!(env.table.ip_rate.tracked() <= limits::MAX_SOURCES + 1);
+    assert!(env.table.source_limits().failures.tracked() <= limits::MAX_SOURCES + 1);
+    assert!(env.table.source_limits().ip_rate.tracked() <= limits::MAX_SOURCES + 1);
     assert!(env.table.check(&input(&env.token, LOCAL), now).is_ok());
 }
 

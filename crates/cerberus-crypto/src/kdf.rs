@@ -13,6 +13,7 @@ use crate::error::CryptoError;
 use crate::random;
 use crate::recovery::RecoveryKey;
 use crate::secret::{Key32, SecretString};
+use crate::usbkey::UsbKey;
 
 // The fast test parameters must never reach a release build (see `KdfParams::insecure_fast_for_tests`).
 #[cfg(all(feature = "insecure-test-kdf", not(debug_assertions)))]
@@ -22,6 +23,10 @@ compile_error!(
 
 /// HKDF `info` label for the recovery KEK (ADR-0013).
 pub const RECOVERY_KEK_INFO: &[u8] = b"cerberus/v1/recovery-kek";
+
+/// HKDF `info` label for the USB key KEK (ADR-0035). It differs from [`RECOVERY_KEK_INFO`], so a
+/// key never gives the same KEK in the two slot kinds.
+pub const USB_KEY_KEK_INFO: &[u8] = b"cerberus/v1/usb-key-kek";
 
 /// Argon2 version stored in `key_slots.argon2_version` (0x13 = 19).
 pub const ARGON2_VERSION: u32 = 0x13;
@@ -326,6 +331,16 @@ pub fn derive_passphrase_kek(
 /// [`CryptoError::Kdf`] when HKDF fails (it does not for a 32-byte output).
 pub fn derive_recovery_kek(recovery: &RecoveryKey, salt: &[u8; 32]) -> Result<Key32, CryptoError> {
     hkdf_sha256(salt, recovery.key().expose_secret(), RECOVERY_KEK_INFO)
+}
+
+/// USB key -> HKDF-SHA256(salt = slot salt, info = `cerberus/v1/usb-key-kek`) -> KEK.
+///
+/// No Argon2 here: the USB key has 256 bits of entropy (ADR-0035).
+///
+/// # Errors
+/// [`CryptoError::Kdf`] when HKDF fails (it does not for a 32-byte output).
+pub fn derive_usb_kek(usb: &UsbKey, salt: &[u8; 32]) -> Result<Key32, CryptoError> {
+    hkdf_sha256(salt, usb.key().expose_secret(), USB_KEY_KEK_INFO)
 }
 
 /// HKDF-SHA256 extract and expand to a 32-byte key in locked memory. The PRK is zeroized.

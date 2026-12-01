@@ -1,13 +1,14 @@
 /* Create vault. Only tokens and the classes of styles/app.css. Ported from docs/ux/prototypes/01-create-vault.html.
    Anchored to the top of the page so a longer step grows downward instead of re-centering (no jumps). */
 .solo:has(.create-screen) { align-items: start; padding-top: clamp(38px, 9vh, 106px); }
-.solo-wrap:has(.create-screen) { width: min(1104px, 100%); }
-.create-screen .wizard { display: grid; grid-template-columns: 336px minmax(0, 672px); gap: var(--s-12); align-items: start; width: 100%; }
+/* The width is the sum of the two columns and the gap (336 + 48 + 672), so no track space is left over for the grid to push to one side. */
+.solo-wrap:has(.create-screen) { width: min(1056px, 100%); }
+.create-screen .wizard { display: grid; grid-template-columns: 336px minmax(0, 672px); gap: var(--s-12); align-items: start; justify-content: center; width: 100%; }
 .create-screen .rail { position: sticky; top: 58px; display: grid; gap: var(--s-6); }
 .create-screen .rail .word { font-size: var(--t-title-size); line-height: 34px; font-weight: 600; letter-spacing: var(--t-title-track); }
 .create-screen .rail .row-inline { gap: var(--s-2_5); flex-wrap: nowrap; height: 36px; }
 /* The ring diagram: each step closes one ring. Flat 1.5 px strokes: a hairline track, ink when done, and the current ring dashed with one thin spectrum stroke (the colors of the ring logo). No glow. */
-.create-screen .rings { width: 240px; height: 240px; overflow: visible; }
+.create-screen .rings { width: 240px; height: 240px; overflow: visible; justify-self: center; }
 .create-screen .rings circle { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke: var(--c-ring-track); transition: stroke var(--d-slow) var(--ease-standard); }
 .create-screen .rings circle.done { stroke: var(--c-ring-gate); }
 .create-screen .rings circle.now { stroke: var(--c-ring-gate); stroke-dasharray: 3 8; stroke-width: 2; }

@@ -125,6 +125,7 @@ impl Fixture {
             category: Zeroizing::new("API key".to_owned()),
             tags: vec![Zeroizing::new("fake".to_owned())],
             environment: Environment::Dev,
+            environment_name: None,
             target: None,
             created_by: CreatedBy::Operator(guard.session.operator_id),
             max_uses: None,

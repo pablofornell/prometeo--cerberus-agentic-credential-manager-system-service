@@ -22,6 +22,11 @@ Keep the phrase and the recovery key safe and apart. If you lose both, nobody ca
 - **Unlock.** Pick your operator label, then type the phrase. The phrase is never shown.
 - **Recovery key.** Use it when you lose the phrase. It opens the vault with owner rights. The app then asks you to
   set a new phrase. Each use is written to the audit log.
+- **USB key.** Optional, off by default (Settings > Security > USB access key). Turn it on, plug in a stick and choose
+  "Save key to a USB drive". When the stick is plugged in at the unlock screen, the app shows "USB key found on ..." and
+  you click "Unlock with USB key". Anyone who has the stick can unlock the vault, so keep it safe. If you lose it,
+  remove its key in the same place. A session opened with the stick cannot change keys, operators, locking, the network
+  or backups: lock and unlock with your phrase for that. It works on this device only, not for a remote server.
 - **Failed tries.** The first five failures in a row have no wait. After that the wait doubles for each failure, up
   to 15 minutes. The screen shows a countdown.
 - **Lock.** Press `Ctrl/Cmd + L`, or use the Lock button in the sidebar.
@@ -58,7 +63,8 @@ Each item has a kind:
 | RustDesk | A remote machine: its RustDesk ID, optional self-hosted servers and key, and an optional permanent password |
 
 Give each item a role label such as `admin`, `normal user` or `read-only`, and an environment (`dev`, `staging`,
-`prod` or `other`). Agents search by these fields.
+`prod` or `other`). Agents search by these fields. When you choose `other`, type its name (for example `qa` or
+`preprod`): the list shows that name, and an agent that asks for the environment `qa` finds the item.
 
 Items have these settings:
 
@@ -195,6 +201,7 @@ Export writes the events to a file.
 | Security | Idle lock, hard limit, lock on sleep, whether agent calls keep the vault open | Owner or operator |
 | Security | Change your own phrase | Any role |
 | Security | Rotate the recovery key | Owner |
+| Security | USB access key: turn it on, save a key to a drive, remove a key | Owner |
 | Items | Session time to live (default 3600 s, maximum 86400 s), number of versions kept | Owner |
 | Policy | Approval wait, deny cooldown, auto lease length, request and read limits | Owner |
 | Network | Bind addresses, port, client certificate rules, CA export, custom certificate | Owner |

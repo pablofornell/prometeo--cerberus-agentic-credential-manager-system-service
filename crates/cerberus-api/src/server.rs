@@ -166,6 +166,8 @@ impl RunningServer {
     /// Stops accepting, ends SSE streams, and waits (up to 10 s) for open requests.
     pub async fn shutdown(self) {
         self.state.begin_shutdown();
+        // The named vaults end here too: their admin sweepers stop and the registry lets go of their states.
+        self.state.vaults().clear();
         if let Some(sweeper) = &self.sweeper {
             sweeper.abort();
         }
@@ -442,12 +444,7 @@ async fn serve_connection(
     drop(graceful);
     // hyper starts its own header timeout only after it knows the protocol, and HTTP/2 PING
     // frames keep an h2 connection, so the request deadlines are kept here (AUD-4).
-    let core = state.core();
-    let admin = state.admin();
-    let owner_live = |owner: ConnOwner| match owner {
-        ConnOwner::Agent(agent, key) => core.auth().key_active(&agent, &key, core.clock().now()),
-        ConnOwner::Admin(session) => admin.is_some_and(|admin| admin.session_live(core, session)),
-    };
+    let owner_live = |owner: ConnOwner| state.owner_live(owner);
     tokio::select! {
         result = watched => {
             if let Err(error) = result {

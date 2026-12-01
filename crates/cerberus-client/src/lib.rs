@@ -20,7 +20,9 @@ pub mod transport;
 mod tls;
 
 pub use cerberus_types::wire::WireSecret;
-pub use client::{CatalogQuery, Client, RetryPolicy, RevealResult, SshResult, TotpResult};
+pub use client::{
+    CatalogQuery, Client, RetryPolicy, RevealResult, SshResult, TotpResult, VaultInfo, VaultList,
+};
 pub use config::{ClientConfig, DEFAULT_URL, Overrides, Trust};
 pub use error::{ApiError, ClientError};
 pub use sse::{EventStream, RequestEvents};

@@ -6,6 +6,7 @@ use cerberus_admin::bundle::MAX_BUNDLE_BYTES;
 use cerberus_client::WireSecret;
 use cerberus_client::setup::{SetupRequest, health, setup};
 use cerberus_types::VaultStateKind;
+use cerberus_types::vault_name::{DEFAULT_VAULT, parse_vault_choice};
 use zeroize::Zeroizing;
 
 use super::files;
@@ -13,8 +14,9 @@ use crate::dto::{BackendMode, RemoteOverview, RemoteProfileView, Secret};
 use crate::error::{IpcError, IpcResult};
 use crate::guard::check;
 use crate::prefs::RemoteProfile;
+use crate::remote::profile::RemoteVaultsView;
 use crate::remote::setup::{self as server_setup, RemoteSetupCheckView, RemoteSetupView};
-use crate::remote::{profile, remote_command_names};
+use crate::remote::{list_vaults, profile, remote_command_names};
 use crate::state::{DesktopState, SetupHold};
 
 /// `remote_status`: the mode of this run, the stored profiles and the remote allowlist (the UI
@@ -59,6 +61,105 @@ pub async fn remote_import_bundle(
     Ok(profile::view(&staged, false))
 }
 
+/// The profile `id` and the folder of its files: the staged import of that ID, else a stored
+/// profile. The flag is true for the staged import.
+fn staged_or_stored(
+    state: &DesktopState,
+    id: &str,
+) -> IpcResult<(RemoteProfile, std::path::PathBuf, bool)> {
+    if let Some(staged) = state.pending_import().filter(|p| p.id == id) {
+        let dir = profile::pending_dir(&state.inner.paths, id)?;
+        return Ok((staged, dir, true));
+    }
+    let stored = state
+        .prefs()
+        .remote
+        .profile(id)
+        .cloned()
+        .ok_or_else(|| IpcError::new("not_found", "no remote profile with this ID"))?;
+    let dir = profile::profile_dir(&state.inner.paths, id)?;
+    Ok((stored, dir, false))
+}
+
+/// `remote_vaults`: the vaults of the server of a staged import or a stored profile, and whether
+/// this device is enrolled in each (`GET /admin/v1/vaults` at the server root, ADR-0036). It needs
+/// the client certificate of the profile only, no session, so the person can see the vaults
+/// before connecting. Works in both modes.
+///
+/// # Errors
+/// `not_found` for an unknown profile; `unavailable` when its files are not usable;
+/// `remote_unreachable`, `remote_pin_mismatch`, `remote_protocol_mismatch` and
+/// `admin_cert_required` as the other remote calls.
+pub async fn remote_vaults(
+    state: &DesktopState,
+    window: &str,
+    profile: String,
+) -> IpcResult<RemoteVaultsView> {
+    check(window, "remote_vaults")?;
+    let (found, dir, _) = staged_or_stored(state, &profile)?;
+    let http = profile::transport_in(&dir, &found)?;
+    Ok(profile::vaults_view(list_vaults(&http).await?))
+}
+
+/// `remote_set_vault`: chooses the vault of a staged import or a stored profile (`default` or
+/// `None`: the default vault). The server must have the vault and this device must be enrolled in
+/// it (`validation_failed` on `vault` otherwise); the profile in use cannot change.
+///
+/// # Errors
+/// `validation_failed` (a bad name, an unknown vault or one this device is not enrolled in),
+/// `conflict` for the profile in use, and the errors of [`remote_vaults`].
+pub async fn remote_set_vault(
+    state: &DesktopState,
+    window: &str,
+    profile: String,
+    vault: Option<String>,
+) -> IpcResult<RemoteProfileView> {
+    check(window, "remote_set_vault")?;
+    let choice = parse_vault_choice(vault.as_deref())
+        .map_err(|error| IpcError::invalid("vault", &error.to_string()))?;
+    let (mut found, dir, staged) = staged_or_stored(state, &profile)?;
+    let active = state.prefs().remote.active.as_deref() == Some(profile.as_str());
+    if found.vault == choice {
+        return Ok(profile::view(&found, active));
+    }
+    let running = state
+        .remote()
+        .is_some_and(|remote| remote.profile().id == profile);
+    if running {
+        return Err(IpcError::new(
+            "conflict",
+            "this profile is in use; switch to another backend first",
+        ));
+    }
+    let wanted = choice.as_deref().unwrap_or(DEFAULT_VAULT);
+    let http = profile::transport_in(&dir, &found)?;
+    let listed = list_vaults(&http).await?;
+    let item = listed
+        .vaults
+        .iter()
+        .find(|item| item.name == wanted)
+        .ok_or_else(|| IpcError::invalid("vault", "the server has no such vault"))?;
+    if item.enrolled == Some(false) {
+        return Err(IpcError::invalid(
+            "vault",
+            "this device is not enrolled in this vault",
+        ));
+    }
+    found.vault = choice;
+    if staged {
+        state.set_pending_import(Some(found.clone()));
+    } else {
+        let mut prefs = state.prefs();
+        for stored in &mut prefs.remote.profiles {
+            if stored.id == found.id {
+                stored.vault.clone_from(&found.vault);
+            }
+        }
+        state.set_prefs(prefs)?;
+    }
+    Ok(profile::view(&found, active))
+}
+
 /// `remote_setup_check`: asks the server of a setup code what it says (`GET /v1/health` over the
 /// channel that the code pins), before the person types a passphrase. `url` replaces the address
 /// of the code (the end of an SSH tunnel, for example). Nothing is stored and nothing secret
@@ -79,7 +180,7 @@ pub async fn remote_setup_check(
     let answer = health(&code)
         .await
         .map_err(|error| server_setup::setup_error(&error, false))?;
-    server_setup::check_view(&code.url, answer)
+    server_setup::check_view(&code.url, code.vault.clone(), answer)
 }
 
 /// `remote_setup`: makes the vault on the server of a setup code (`POST /v1/setup`; the server

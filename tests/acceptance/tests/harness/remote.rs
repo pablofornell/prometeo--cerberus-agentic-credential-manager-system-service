@@ -176,6 +176,141 @@ async fn make_vault(data_dir: &Path) -> Seed {
     seed
 }
 
+/// A second vault in `<data>/vaults/<name>/`, made with the core API before the daemon starts (A14): its own owner phrase,
+/// one agent that may read one `dev` item with its own password, and no CA of its own (`UnservedCaIssuer`).
+pub struct NamedSeed {
+    pub name: String,
+    pub phrase: String,
+    pub token: String,
+    pub item: ItemId,
+    pub title: String,
+    pub password: String,
+    pub owner: OperatorId,
+}
+
+pub async fn make_named_vault(data_dir: &Path, name: &str, phrase: &str) -> NamedSeed {
+    let dir = data_dir.join("vaults").join(name);
+    std::fs::create_dir_all(&dir).expect("vault dir");
+    for path in [data_dir.join("vaults"), dir.clone()] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let store = Store::open(
+        OpenOptions {
+            path: dir.join(daemon::VAULT_FILE),
+            create: true,
+        },
+        Arc::clone(&clock),
+    )
+    .await
+    .expect("store");
+    let core = VaultService::open(
+        store,
+        Arc::clone(&clock),
+        CoreConfig {
+            approvals_available: false,
+            idle_lock_default: None,
+            max_unlocked_default: None,
+            data_dir: dir.clone(),
+            ca_issuer: Arc::new(cerberus_api::UnservedCaIssuer),
+        },
+    )
+    .await
+    .expect("open");
+    let created = core
+        .create_vault(NewVault {
+            owner_label: "work-owner".to_owned(),
+            phrase: SecretString::new(phrase.to_owned()),
+            kdf: KdfParams::new(19_456, 1, 1).expect("kdf"),
+            host_names: vec![],
+        })
+        .await
+        .expect("create vault");
+    let owner = OperatorContext {
+        operator_id: created.owner_id,
+        role: OperatorRole::Owner,
+        request_id: RequestId::generate(),
+    };
+    let ws = core
+        .put_workspace(
+            &owner,
+            None,
+            WorkspaceInput {
+                slug: "work-portal".to_owned(),
+                name: "Work portal".to_owned(),
+                description: String::new(),
+                aliases: vec![],
+            },
+        )
+        .await
+        .expect("workspace");
+    let (agent, key) = core
+        .create_agent(
+            &owner,
+            AgentInput {
+                name: "work-agent".to_owned(),
+                description: String::new(),
+            },
+            AgentKeyInput {
+                scopes: vec![Scope::StatusRead, Scope::CatalogRead, Scope::SecretsRead],
+                lifetime_days: Some(30),
+                ip_allowlist: vec![],
+                require_mtls: false,
+            },
+        )
+        .await
+        .expect("agent");
+    let mut permissions = BTreeSet::new();
+    permissions.extend([Permission::Find, Permission::Read]);
+    core.put_grant(
+        &owner,
+        GrantInput {
+            id: None,
+            agent_id: agent.id,
+            selector: Selector {
+                workspace_ids: vec![ws.id],
+                environments: vec![Environment::Dev],
+                categories: vec![],
+                tags: vec![],
+                kinds: vec![],
+                role_labels: vec![],
+                item_ids: vec![],
+            },
+            permissions,
+            mode: GrantMode::Auto,
+            conditions: Conditions::default(),
+            allow_prod_auto: false,
+        },
+    )
+    .await
+    .expect("grant");
+    let password = "work-pw-9c8d7e6f".to_owned();
+    let title = "Work VPN".to_owned();
+    let item = core
+        .create_item_as_operator(
+            &owner,
+            web_login(
+                ws.id,
+                &title,
+                Environment::Dev,
+                ("Work VPN login", "work-user-1a2b3c", &password),
+            ),
+        )
+        .await
+        .expect("item");
+    let seed = NamedSeed {
+        name: name.to_owned(),
+        phrase: phrase.to_owned(),
+        token: key.token.expose_secret().to_owned(),
+        item: item.summary.id,
+        title,
+        password,
+        owner: created.owner_id,
+    };
+    drop(core);
+    seed
+}
+
 fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     listener.local_addr().expect("addr").port()
@@ -188,6 +323,8 @@ pub struct Daemon {
     pub config: Config,
     pub ready: Ready,
     pub seed: Seed,
+    /// The second vault of A14, when the daemon was started with one.
+    pub named: Option<NamedSeed>,
     pub ca_der: Vec<u8>,
     pub port: u16,
     stop: Option<oneshot::Sender<()>>,
@@ -197,9 +334,23 @@ pub struct Daemon {
 impl Daemon {
     /// Makes a vault and starts `cerberusd` on it with `[admin] enabled = admin`, then unlocks it through the socket.
     pub async fn start(admin: bool) -> Self {
+        Self::start_with(admin, None).await
+    }
+
+    /// As [`Daemon::start`], and a second vault `named` (ADR-0036) in `<data>/vaults/<named>/`, unlocked by name with
+    /// its own phrase.
+    pub async fn start_with_named(admin: bool, named: &str, phrase: &str) -> Self {
+        Self::start_with(admin, Some((named, phrase))).await
+    }
+
+    async fn start_with(admin: bool, named: Option<(&str, &str)>) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let data = dir.path().join("data");
         let seed = make_vault(&data).await;
+        let named = match named {
+            Some((name, phrase)) => Some(make_named_vault(&data, name, phrase).await),
+            None => None,
+        };
         let path = dir.path().join("cerberusd.toml");
         // A free port can be taken by another test between the probe and the bind: try again.
         let mut attempt = 0;
@@ -236,6 +387,13 @@ impl Daemon {
         unlock::unlock_with(&ready.socket, None, |_| Ok(PHRASE.to_owned()))
             .await
             .expect("terminal unlock");
+        if let Some(named) = &named {
+            unlock::unlock_vault_with(&ready.socket, Some(&named.name), None, |_| {
+                Ok(named.phrase.clone())
+            })
+            .await
+            .expect("terminal unlock of the named vault");
+        }
         let pem = std::fs::read(daemon::ca_pem_path(&data)).expect("CA pem");
         let ca_der = CertificateDer::from_pem_slice(&pem)
             .expect("CA is PEM")
@@ -247,6 +405,7 @@ impl Daemon {
             config,
             ready,
             seed,
+            named,
             ca_der,
             port,
             stop: Some(stop),

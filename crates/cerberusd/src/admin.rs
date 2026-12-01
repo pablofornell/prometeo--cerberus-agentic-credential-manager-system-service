@@ -80,6 +80,8 @@ struct AdminRequestRef<'a> {
     phrase: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault: Option<&'a str>,
 }
 
 impl AdminRequestRef<'_> {
@@ -92,6 +94,7 @@ impl AdminRequestRef<'_> {
             url: None,
             phrase: None,
             id: None,
+            vault: None,
         }
     }
 
@@ -103,6 +106,7 @@ impl AdminRequestRef<'_> {
             self.url,
             self.phrase,
             self.id,
+            self.vault,
         ]
         .iter()
         .flatten()
@@ -130,6 +134,22 @@ pub async fn enroll_with<R>(
 where
     R: FnOnce(&str) -> io::Result<String>,
 {
+    enroll_in_with(socket, None, request, read_phrase).await
+}
+
+/// As [`enroll_with`], for the named vault `vault` (`None`: the default vault). The bundle then names the vault.
+///
+/// # Errors
+/// As [`enroll_with`].
+pub async fn enroll_in_with<R>(
+    socket: &Path,
+    vault: Option<&str>,
+    request: &EnrollRequest,
+    read_phrase: R,
+) -> Result<AdminBundle, AdminCliError>
+where
+    R: FnOnce(&str) -> io::Result<String>,
+{
     let phrase = Zeroizing::new(read_phrase("Owner passphrase: ").map_err(UnlockError::Prompt)?);
     let line = AdminRequestRef {
         owner: request.owner.as_deref(),
@@ -137,6 +157,7 @@ where
         label: Some(&request.label),
         url: Some(&request.url),
         phrase: Some(phrase.as_str()),
+        vault,
         ..AdminRequestRef::new(Op::AdminEnroll)
     }
     .line()
@@ -157,9 +178,24 @@ pub async fn list_with(
     socket: &Path,
     data_dir: &Path,
 ) -> Result<(Vec<AdminClient>, Source), AdminCliError> {
-    let line = AdminRequestRef::new(Op::AdminList)
-        .line()
-        .map_err(UnlockError::Socket)?;
+    list_in_with(socket, None, data_dir).await
+}
+
+/// As [`list_with`], for the named vault `vault`. `data_dir` is the folder of that vault (for the registry file).
+///
+/// # Errors
+/// As [`list_with`].
+pub async fn list_in_with(
+    socket: &Path,
+    vault: Option<&str>,
+    data_dir: &Path,
+) -> Result<(Vec<AdminClient>, Source), AdminCliError> {
+    let line = AdminRequestRef {
+        vault,
+        ..AdminRequestRef::new(Op::AdminList)
+    }
+    .line()
+    .map_err(UnlockError::Socket)?;
     match exchange(socket, &line).await {
         Ok(reply) => Ok((
             reply.clients.ok_or(AdminCliError::Reply("client list"))?,
@@ -190,12 +226,26 @@ pub async fn revoke_with(
     data_dir: &Path,
     id: &str,
 ) -> Result<Source, AdminCliError> {
+    revoke_in_with(socket, None, data_dir, id).await
+}
+
+/// As [`revoke_with`], for the named vault `vault`. `data_dir` is the folder of that vault (for the registry file).
+///
+/// # Errors
+/// As [`revoke_with`].
+pub async fn revoke_in_with(
+    socket: &Path,
+    vault: Option<&str>,
+    data_dir: &Path,
+    id: &str,
+) -> Result<Source, AdminCliError> {
     let enrolment: EnrolmentId = id
         .parse()
         .map_err(|_| AdminCliError::BadId(id.to_owned()))?;
     let text = enrolment.to_string();
     let line = AdminRequestRef {
         id: Some(&text),
+        vault,
         ..AdminRequestRef::new(Op::AdminRevoke)
     }
     .line()

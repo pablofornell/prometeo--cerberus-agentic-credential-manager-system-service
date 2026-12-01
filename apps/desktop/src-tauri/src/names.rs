@@ -2,7 +2,7 @@
 // permissions) and by the crate (`guard.rs`), so it has no `use` and no docs lint here.
 
 /// Every IPC command, in the order of `docs/interfaces.md` section 9, then the added ones.
-pub const ALL_COMMANDS: [&str; 82] = [
+pub const ALL_COMMANDS: [&str; 91] = [
     "vault_status",
     "vault_list_operators",
     "vault_create",
@@ -81,6 +81,8 @@ pub const ALL_COMMANDS: [&str; 82] = [
     // Added by RM (ADR-0034 point 7): remote profiles, the backend switch and the disconnect.
     "remote_status",
     "remote_import_bundle",
+    "remote_vaults",
+    "remote_set_vault",
     "remote_setup_check",
     "remote_setup",
     "remote_setup_save",
@@ -90,6 +92,14 @@ pub const ALL_COMMANDS: [&str; 82] = [
     "remote_activate",
     "remote_disconnect",
     "remote_forget",
+    // Added by ADR-0035: the USB access key. `usb_key_list` and `usb_key_scan` also work while sealed.
+    "vault_unlock_usb",
+    "usb_key_list",
+    "usb_key_set_enabled",
+    "usb_key_scan",
+    "usb_key_drives",
+    "usb_key_create",
+    "usb_key_remove",
 ];
 
 /// The commands the approval window may call. Every other command is for the main window only.

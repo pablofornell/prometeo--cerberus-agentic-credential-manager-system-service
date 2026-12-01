@@ -11,6 +11,13 @@ export const commands = {
 	vaultCreate: (ownerLabel: string, phrase: Secret, kdf: KdfParamsView, hostNames: string[], options?: InvokeOptions) => typedError<CreatedVaultView, IpcError_Serialize>(__TAURI_INVOKE("vault_create", { ownerLabel, phrase, kdf, hostNames }, options)),
 	vaultUnlock: (operatorId: string, phrase: Secret, options?: InvokeOptions) => typedError<SessionView, IpcError_Serialize>(__TAURI_INVOKE("vault_unlock", { operatorId, phrase }, options)),
 	vaultUnlockRecovery: (recoveryKey: Secret, options?: InvokeOptions) => typedError<SessionView, IpcError_Serialize>(__TAURI_INVOKE("vault_unlock_recovery", { recoveryKey }, options)),
+	vaultUnlockUsb: (handle: string, options?: InvokeOptions) => typedError<SessionView, IpcError_Serialize>(__TAURI_INVOKE("vault_unlock_usb", { handle }, options)),
+	usbKeyList: (options?: InvokeOptions) => typedError<UsbKeyListView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("usb_key_list", undefined, options)),
+	usbKeySetEnabled: (enabled: boolean, options?: InvokeOptions) => typedError<UsbKeyListView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("usb_key_set_enabled", { enabled }, options)),
+	usbKeyScan: (options?: InvokeOptions) => typedError<UsbKeyCandidate[], IpcError_Serialize>(__TAURI_INVOKE("usb_key_scan", undefined, options)),
+	usbKeyDrives: (options?: InvokeOptions) => typedError<UsbDriveView[], IpcError_Serialize>(__TAURI_INVOKE("usb_key_drives", undefined, options)),
+	usbKeyCreate: (driveHandle: string, label: string, options?: InvokeOptions) => typedError<UsbKeyView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("usb_key_create", { driveHandle, label }, options)),
+	usbKeyRemove: (slotId: string, options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("usb_key_remove", { slotId }, options)),
 	vaultRecoverStranded: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("vault_recover_stranded", undefined, options)),
 	vaultLock: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("vault_lock", undefined, options)),
 	vaultPanic: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("vault_panic", undefined, options)),
@@ -82,10 +89,12 @@ export const commands = {
 	rustdeskStatus: (options?: InvokeOptions) => typedError<RustdeskStatusView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("rustdesk_status", undefined, options)),
 	rustdeskConnect: (item: string, copyPassword: boolean, options?: InvokeOptions) => typedError<RustdeskConnectView, IpcError_Serialize>(__TAURI_INVOKE("rustdesk_connect", { item, copyPassword }, options)),
 	remoteStatus: (options?: InvokeOptions) => typedError<RemoteOverview_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_status", undefined, options)),
-	remoteImportBundle: (path: string, options?: InvokeOptions) => typedError<RemoteProfileView, IpcError_Serialize>(__TAURI_INVOKE("remote_import_bundle", { path }, options)),
-	remoteSetupCheck: (code: Secret, url: string | null, options?: InvokeOptions) => typedError<RemoteSetupCheckView, IpcError_Serialize>(__TAURI_INVOKE("remote_setup_check", { code, url }, options)),
+	remoteImportBundle: (path: string, options?: InvokeOptions) => typedError<RemoteProfileView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_import_bundle", { path }, options)),
+	remoteVaults: (profile: string, options?: InvokeOptions) => typedError<RemoteVaultsView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_vaults", { profile }, options)),
+	remoteSetVault: (profile: string, vault: string | null, options?: InvokeOptions) => typedError<RemoteProfileView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_set_vault", { profile, vault }, options)),
+	remoteSetupCheck: (code: Secret, url: string | null, options?: InvokeOptions) => typedError<RemoteSetupCheckView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_setup_check", { code, url }, options)),
 	remoteSetup: (code: Secret, ownerLabel: string, passphrase: Secret, deviceLabel: string | null, url: string | null, options?: InvokeOptions) => typedError<RemoteSetupView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_setup", { code, ownerLabel, passphrase, deviceLabel, url }, options)),
-	remoteSetupSave: (options?: InvokeOptions) => typedError<RemoteProfileView, IpcError_Serialize>(__TAURI_INVOKE("remote_setup_save", undefined, options)),
+	remoteSetupSave: (options?: InvokeOptions) => typedError<RemoteProfileView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("remote_setup_save", undefined, options)),
 	remoteSetupCopyKey: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("remote_setup_copy_key", undefined, options)),
 	remoteSetupFinish: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("remote_setup_finish", undefined, options)),
 	remoteDiscardImport: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("remote_discard_import", undefined, options)),
@@ -1045,6 +1054,8 @@ export type ItemInputView_Deserialize = {
 	tags: string[],
 	/**  Environment. */
 	environment: Environment,
+	/**  Name of the `other` environment, for example `qa`. Dropped for the other environments. */
+	environment_name?: string | null,
 	/**  Target: URL, host, machine or app name. */
 	target?: string | null,
 	/**  Extra facts by name. */
@@ -1076,6 +1087,8 @@ export type ItemInputView_Serialize = {
 	tags: string[],
 	/**  Environment. */
 	environment: Environment,
+	/**  Name of the `other` environment, for example `qa`. Dropped for the other environments. */
+	environment_name: string | null,
 	/**  Target: URL, host, machine or app name. */
 	target: string | null,
 	/**  Extra facts by name. */
@@ -1112,6 +1125,8 @@ export type ItemSummaryView_Deserialize = {
 	tags: string[],
 	/**  Environment. */
 	environment: Environment,
+	/**  Name of the environment when it is `other`. */
+	environment_name?: string | null,
 	/**  Slug of the workspace. */
 	workspace: string,
 	/**  Target. */
@@ -1150,6 +1165,8 @@ export type ItemSummaryView_Serialize = {
 	tags: string[],
 	/**  Environment. */
 	environment: Environment,
+	/**  Name of the environment when it is `other`. */
+	environment_name: string | null,
 	/**  Slug of the workspace. */
 	workspace: string,
 	/**  Target. */
@@ -1460,7 +1477,7 @@ export type RemoteOverview_Deserialize = {
 	/**  ID of the profile in use, in remote mode. */
 	active?: string | null,
 	/**  The stored profiles. */
-	profiles: RemoteProfileView[],
+	profiles: RemoteProfileView_Deserialize[],
 	/**
 	 *  The commands a remote server answers (the remote allowlist). Every other command is local
 	 *  only.
@@ -1475,7 +1492,7 @@ export type RemoteOverview_Serialize = {
 	/**  ID of the profile in use, in remote mode. */
 	active: string | null,
 	/**  The stored profiles. */
-	profiles: RemoteProfileView[],
+	profiles: RemoteProfileView_Serialize[],
 	/**
 	 *  The commands a remote server answers (the remote allowlist). Every other command is local
 	 *  only.
@@ -1484,13 +1501,40 @@ export type RemoteOverview_Serialize = {
 };
 
 /**  One stored remote profile: what the person checks against `cerberusd status`. */
-export type RemoteProfileView = {
+export type RemoteProfileView = RemoteProfileView_Serialize | RemoteProfileView_Deserialize;
+
+/**  One stored remote profile: what the person checks against `cerberusd status`. */
+export type RemoteProfileView_Deserialize = {
 	/**  Enrolment ID. */
 	id: string,
 	/**  Enrolment label. */
 	label: string,
 	/**  Base URL of the server. */
 	url: string,
+	/**  The named vault of the server that the profile is for (ADR-0036). `null`: the default vault. */
+	vault?: string | null,
+	/**  `sha256/<base64>` pin of the server CA key. */
+	ca_pin: string,
+	/**  Lower-case hex SHA-256 of the CA certificate (`cerberusd status` prints it). */
+	ca_sha256: string,
+	/**  The operator the enrolment is bound to. */
+	operator_id: string,
+	/**  End of validity of the client certificate. */
+	not_after: string,
+	/**  True for the profile the desktop runs with now. */
+	active: boolean,
+};
+
+/**  One stored remote profile: what the person checks against `cerberusd status`. */
+export type RemoteProfileView_Serialize = {
+	/**  Enrolment ID. */
+	id: string,
+	/**  Enrolment label. */
+	label: string,
+	/**  Base URL of the server. */
+	url: string,
+	/**  The named vault of the server that the profile is for (ADR-0036). `null`: the default vault. */
+	vault: string | null,
 	/**  `sha256/<base64>` pin of the server CA key. */
 	ca_pin: string,
 	/**  Lower-case hex SHA-256 of the CA certificate (`cerberusd status` prints it). */
@@ -1507,9 +1551,32 @@ export type RemoteProfileView = {
  *  Result of `remote_setup_check`: what the server of a setup code says before anything is sent
  *  to it that is secret.
  */
-export type RemoteSetupCheckView = {
+export type RemoteSetupCheckView = RemoteSetupCheckView_Serialize | RemoteSetupCheckView_Deserialize;
+
+/**
+ *  Result of `remote_setup_check`: what the server of a setup code says before anything is sent
+ *  to it that is secret.
+ */
+export type RemoteSetupCheckView_Deserialize = {
 	/**  The address the setup connects to: the one in the code, or the one the person chose. */
 	url: string,
+	/**  The named vault the code is for (ADR-0036). `null`: the first vault of the server. */
+	vault?: string | null,
+	/**  The setup state of the server. */
+	state: SetupState,
+	/**  The server version. */
+	version: string,
+};
+
+/**
+ *  Result of `remote_setup_check`: what the server of a setup code says before anything is sent
+ *  to it that is secret.
+ */
+export type RemoteSetupCheckView_Serialize = {
+	/**  The address the setup connects to: the one in the code, or the one the person chose. */
+	url: string,
+	/**  The named vault the code is for (ADR-0036). `null`: the first vault of the server. */
+	vault: string | null,
 	/**  The setup state of the server. */
 	state: SetupState,
 	/**  The server version. */
@@ -1535,7 +1602,7 @@ export type RemoteSetupView_Deserialize = {
 	 *  The profile of the new server. It is stored, and not the active one: `remote_activate`
 	 *  connects to it.
 	 */
-	profile?: RemoteProfileView | null,
+	profile?: RemoteProfileView_Deserialize | null,
 	/**  Why the profile is not stored. */
 	store_error?: IpcError_Deserialize | null,
 	/**  The recovery key of the new vault. */
@@ -1553,7 +1620,7 @@ export type RemoteSetupView_Serialize = {
 	 *  The profile of the new server. It is stored, and not the active one: `remote_activate`
 	 *  connects to it.
 	 */
-	profile: RemoteProfileView | null,
+	profile: RemoteProfileView_Serialize | null,
 	/**  Why the profile is not stored. */
 	store_error: IpcError_Serialize | null,
 	/**  The recovery key of the new vault. */
@@ -1571,6 +1638,8 @@ export type RemoteStatusView_Deserialize = {
 	label: string,
 	/**  Base URL of the server. */
 	url: string,
+	/**  The named vault of the server that the profile is for (ADR-0036). `null`: the default vault. */
+	vault?: string | null,
 	/**  The operator the enrolment is bound to: the only one who can open a session with it. */
 	operator_id: string,
 	/**  End of validity of the client certificate. */
@@ -1598,6 +1667,8 @@ export type RemoteStatusView_Serialize = {
 	label: string,
 	/**  Base URL of the server. */
 	url: string,
+	/**  The named vault of the server that the profile is for (ADR-0036). `null`: the default vault. */
+	vault: string | null,
 	/**  The operator the enrolment is bound to: the only one who can open a session with it. */
 	operator_id: string,
 	/**  End of validity of the client certificate. */
@@ -1615,6 +1686,48 @@ export type RemoteStatusView_Serialize = {
 	 *  `remote_protocol_mismatch`, `admin_cert_required`). `null` after a good answer.
 	 */
 	problem: string | null,
+};
+
+/**  One vault of a server, for the choice of the vault of a profile (ADR-0036). */
+export type RemoteVaultView = RemoteVaultView_Serialize | RemoteVaultView_Deserialize;
+
+/**  One vault of a server, for the choice of the vault of a profile (ADR-0036). */
+export type RemoteVaultView_Deserialize = {
+	/**  The vault name; `default` for the default vault. */
+	name: string,
+	/**  True for the default vault. */
+	is_default: boolean,
+	/**  `locked`, `unlocked` or `no_vault`. */
+	state: string,
+	/**  True when this device is enrolled in the vault; `null` when the server did not say. */
+	enrolled?: boolean | null,
+};
+
+/**  One vault of a server, for the choice of the vault of a profile (ADR-0036). */
+export type RemoteVaultView_Serialize = {
+	/**  The vault name; `default` for the default vault. */
+	name: string,
+	/**  True for the default vault. */
+	is_default: boolean,
+	/**  `locked`, `unlocked` or `no_vault`. */
+	state: string,
+	/**  True when this device is enrolled in the vault; `null` when the server did not say. */
+	enrolled: boolean | null,
+};
+
+/**  Result of `remote_vaults`: the vaults of the server of a profile, the default one first. */
+export type RemoteVaultsView = RemoteVaultsView_Serialize | RemoteVaultsView_Deserialize;
+
+/**  Result of `remote_vaults`: the vaults of the server of a profile, the default one first. */
+export type RemoteVaultsView_Deserialize = {
+	/**  The vaults of the server. */
+	vaults: RemoteVaultView_Deserialize[],
+};
+
+/**  Result of `remote_vaults`: the vaults of the server of a profile, the default one first. */
+export type RemoteVaultsView_Serialize = {
+	/**  The vaults of the server. */
+	vaults: RemoteVaultView_Serialize[],
 };
 
 /**  State of an access request. */
@@ -1973,6 +2086,78 @@ export type TotpView = {
 	period: number,
 	/**  Seconds until the code changes. */
 	expires_in_seconds: number,
+};
+
+/**  A connected drive that a key can be saved to. */
+export type UsbDriveView = {
+	/**  Opaque handle for `usb_key_create`. New at every call of `usb_key_drives`. */
+	handle: string,
+	/**  The name of the drive. */
+	label: string,
+	/**  True when the drive already holds a key of this vault that still works. */
+	has_key: boolean,
+	/**
+	 *  True only when the OS says the drive sits on the USB bus. When it is false (always on
+	 *  Windows and macOS), Cerberus cannot check that this is a removable stick, and the save
+	 *  dialog warns that a key on a fixed disk is only as safe as that disk.
+	 */
+	verified_usb: boolean,
+};
+
+/**  A connected drive that holds a key of this vault. Offered on the unlock screen. */
+export type UsbKeyCandidate = {
+	/**  Opaque handle for `vault_unlock_usb`. New at every scan. */
+	handle: string,
+	/**  The name of the drive. */
+	drive_label: string,
+	/**  The label of the key slot. */
+	key_label: string,
+};
+
+/**  The USB access key setting and its keys. */
+export type UsbKeyListView = UsbKeyListView_Serialize | UsbKeyListView_Deserialize;
+
+/**  The USB access key setting and its keys. */
+export type UsbKeyListView_Deserialize = {
+	/**  True when the person turned the feature on (off by default). Off: no scan, no unlock offer. */
+	enabled: boolean,
+	/**  The USB key slots of the vault, oldest first. */
+	keys: UsbKeyView_Deserialize[],
+};
+
+/**  The USB access key setting and its keys. */
+export type UsbKeyListView_Serialize = {
+	/**  True when the person turned the feature on (off by default). Off: no scan, no unlock offer. */
+	enabled: boolean,
+	/**  The USB key slots of the vault, oldest first. */
+	keys: UsbKeyView_Serialize[],
+};
+
+/**  One USB key slot of the vault. Plain data: the list works while the vault is sealed. */
+export type UsbKeyView = UsbKeyView_Serialize | UsbKeyView_Deserialize;
+
+/**  One USB key slot of the vault. Plain data: the list works while the vault is sealed. */
+export type UsbKeyView_Deserialize = {
+	/**  Key slot ID. */
+	id: string,
+	/**  The label the owner gave the stick. */
+	label: string,
+	/**  When the key was made. */
+	created_at: string,
+	/**  The last unlock with this key. */
+	last_unlock_at?: string | null,
+};
+
+/**  One USB key slot of the vault. Plain data: the list works while the vault is sealed. */
+export type UsbKeyView_Serialize = {
+	/**  Key slot ID. */
+	id: string,
+	/**  The label the owner gave the stick. */
+	label: string,
+	/**  When the key was made. */
+	created_at: string,
+	/**  The last unlock with this key. */
+	last_unlock_at: string | null,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

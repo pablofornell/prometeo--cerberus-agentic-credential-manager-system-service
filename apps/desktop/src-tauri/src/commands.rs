@@ -26,8 +26,10 @@ use crate::error::IpcResult;
 use crate::guard::check;
 use crate::ops::{self, CharClass, SshKeySource};
 use crate::remote;
+use crate::remote::profile::RemoteVaultsView;
 use crate::remote::setup::{RemoteSetupCheckView, RemoteSetupView};
 use crate::state::DesktopState;
+use crate::usb::{UsbDriveView, UsbKeyCandidate, UsbKeyListView, UsbKeyView};
 
 /// Makes a command that calls `ops::<name>(&state, window_label, args...)`.
 ///
@@ -116,6 +118,13 @@ ipc!(
 );
 ipc!(@both vault_unlock(operator_id: String, phrase: Secret) -> SessionView);
 ipc!(vault_unlock_recovery(recovery_key: Secret) -> SessionView);
+ipc!(vault_unlock_usb(handle: String) -> SessionView);
+ipc!(usb_key_list() -> UsbKeyListView);
+ipc!(usb_key_set_enabled(enabled: bool) -> UsbKeyListView);
+ipc!(usb_key_scan() -> Vec<UsbKeyCandidate>);
+ipc!(usb_key_drives() -> Vec<UsbDriveView>);
+ipc!(usb_key_create(drive_handle: String, label: String) -> UsbKeyView);
+ipc!(usb_key_remove(slot_id: String) -> ());
 ipc!(vault_recover_stranded() -> ());
 ipc!(@both vault_lock() -> ());
 ipc!(@both vault_panic() -> ());
@@ -180,6 +189,8 @@ ipc!(rustdesk_status() -> RustdeskStatusView);
 ipc!(rustdesk_connect(item: String, copy_password: bool) -> RustdeskConnectView);
 ipc!(@both remote_status() -> RemoteOverview);
 ipc!(@both remote_import_bundle(path: String) -> RemoteProfileView);
+ipc!(@both remote_vaults(profile: String) -> RemoteVaultsView);
+ipc!(@both remote_set_vault(profile: String, vault: Option<String>) -> RemoteProfileView);
 ipc!(@both remote_setup_check(code: Secret, url: Option<String>) -> RemoteSetupCheckView);
 ipc!(@both remote_setup(code: Secret, owner_label: String, passphrase: Secret, device_label: Option<String>, url: Option<String>) -> RemoteSetupView);
 ipc!(@both remote_setup_save() -> RemoteProfileView);

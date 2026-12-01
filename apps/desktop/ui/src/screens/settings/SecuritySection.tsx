@@ -8,6 +8,7 @@ import { costSummary } from "../create/Steps";
 import { OperatorsPanel } from "./OperatorsPanel";
 import { PhraseDialog } from "./PhraseDialog";
 import { RecoveryRotate } from "./RecoveryRotate";
+import { UsbKeyPanel } from "./UsbKeyPanel";
 import { Setting, SettingGroup, SectionHead, parseChoice, useDuration, withCurrent } from "./Setting";
 import { flag, num } from "./queries";
 import { messages } from "./messages";
@@ -179,6 +180,9 @@ export function SecuritySection({ values, status, can, pending, onSet }: Props) 
       </SettingGroup>
       <SettingGroup label={t("group.operators")}>
         <OperatorsPanel status={status} canOwner={can.owner} />
+      </SettingGroup>
+      <SettingGroup label={t("group.usb")}>
+        <UsbKeyPanel canOwner={can.owner} />
       </SettingGroup>
       <SettingGroup label={t("group.danger")} danger>
         <Setting label={t("recovery.label")} description={t("recovery.desc")} ownerOnly={!can.owner}>

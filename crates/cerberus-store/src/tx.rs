@@ -108,10 +108,16 @@ impl<'a> Tx<'a> {
                 Some(i64::from(params.t_cost())),
                 Some(i64::from(params.p_cost())),
             ),
-            SlotKdf::HkdfSha256 => ("hkdf-sha256", None, None, None, None),
+            SlotKdf::HkdfSha256 | SlotKdf::HkdfSha256Usb => ("hkdf-sha256", None, None, None, None),
         };
         let kind = enum_text(&row.kind)?;
-        if (row.kind == SlotKind::Recovery) != (row.material.kdf == SlotKdf::HkdfSha256) {
+        let kind_matches_kdf = matches!(
+            (row.kind, &row.material.kdf),
+            (SlotKind::Passphrase, SlotKdf::Argon2id(_))
+                | (SlotKind::Recovery, SlotKdf::HkdfSha256)
+                | (SlotKind::UsbKey, SlotKdf::HkdfSha256Usb)
+        );
+        if !kind_matches_kdf {
             return Err(StoreError::Conflict);
         }
         sqlx::query(

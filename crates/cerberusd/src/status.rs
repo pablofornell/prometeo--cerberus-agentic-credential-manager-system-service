@@ -129,9 +129,22 @@ pub fn probe_addr(config: &Config) -> SocketAddr {
 /// # Errors
 /// [`StatusError`] when the CA file is missing, nothing answers, or the reply is not a health reply.
 pub async fn check(config: &Config) -> Result<Health, StatusError> {
+    check_vault(config, None).await
+}
+
+/// As [`check`], for the named vault `vault` (`None`: the default vault): `GET /vaults/<name>/v1/health`. The CA is
+/// the one of the server (the data directory of `config`), also for a named vault.
+///
+/// # Errors
+/// As [`check`].
+pub async fn check_vault(config: &Config, vault: Option<&str>) -> Result<Health, StatusError> {
     let ca = read_ca(config)?;
     let addr = probe_addr(config);
-    let reply = https::request(addr, &ca, "GET", "/v1/health", None, None)
+    let path = match vault {
+        Some(name) => format!("/vaults/{name}/v1/health"),
+        None => "/v1/health".to_owned(),
+    };
+    let reply = https::request(addr, &ca, "GET", &path, None, None)
         .await
         .map_err(|source| StatusError::Unreachable { addr, source })?;
     if reply.status != 200 {

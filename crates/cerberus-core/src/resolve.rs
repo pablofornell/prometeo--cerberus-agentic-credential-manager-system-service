@@ -20,6 +20,7 @@ use crate::error::CoreError;
 use crate::index::{Index, ItemMeta};
 use crate::items::ItemSummary;
 
+pub(crate) use score::parse_environment;
 pub use score::resolve;
 pub use service::{ReadAccess, Resolution};
 

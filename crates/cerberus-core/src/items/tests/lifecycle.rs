@@ -476,6 +476,106 @@ async fn max_uses_counts_reveals_and_deletes_after_the_last() {
     assert!(matches!(update, Err(CoreError::NotFound)));
 }
 
+/// The name of an `other` environment is stored with the sealed metadata, cleaned up, kept over
+/// a lock and unlock, dropped for the other environments, and refused when it is not a plain name.
+#[tokio::test]
+async fn an_other_environment_keeps_its_name() {
+    use cerberus_types::Environment;
+    let fx = Fx::new().await;
+    let named = |title: &str, env: Environment, name: Option<&str>| {
+        let mut item = input(fx.ws, title, login_payload("a", "p"));
+        item.environment = env;
+        item.environment_name = name.map(str::to_owned);
+        item
+    };
+    let qa = fx
+        .create(named(
+            "QA login",
+            Environment::Other,
+            Some("  Pre   Prod  "),
+        ))
+        .await;
+    let blank = fx
+        .create(named("Blank name", Environment::Other, Some("   ")))
+        .await;
+    let ignored = fx
+        .create(named("Dev with a name", Environment::Dev, Some("qa")))
+        .await;
+    let name_of = |detail: crate::items::ItemDetail| detail.summary.environment_name;
+    assert_eq!(
+        name_of(fx.service.get_item(&fx.ctx, qa).await.unwrap()).as_deref(),
+        Some("Pre Prod"),
+        "trimmed, one space between words"
+    );
+    assert_eq!(
+        name_of(fx.service.get_item(&fx.ctx, blank).await.unwrap()),
+        None
+    );
+    assert_eq!(
+        name_of(fx.service.get_item(&fx.ctx, ignored).await.unwrap()),
+        None,
+        "only `other` has a name"
+    );
+    // It survives a restart: it is in the sealed metadata, not in memory only.
+    fx.service
+        .lock(cerberus_types::LockReason::Manual)
+        .await
+        .unwrap();
+    let again = open_service(&fx.path, &fx.clock).await;
+    let owner = again.list_operators().await.unwrap().remove(0);
+    let ctx = again
+        .unlock_with_phrase(owner.id, phrase(super::fixture::OWNER_PHRASE))
+        .await
+        .unwrap();
+    assert_eq!(
+        name_of(again.get_item(&ctx, qa).await.unwrap()).as_deref(),
+        Some("Pre Prod")
+    );
+    // A rename is an update; moving the item to `prod` drops the name.
+    let renamed = named("QA login", Environment::Other, Some("uat"));
+    let detail = again.update_item(&ctx, qa, renamed).await.unwrap();
+    assert_eq!(detail.summary.environment_name.as_deref(), Some("uat"));
+    let moved = named("QA login", Environment::Prod, Some("uat"));
+    let detail = again.update_item(&ctx, qa, moved).await.unwrap();
+    assert_eq!(detail.summary.environment_name, None);
+    // Bad names name the field `environment_name`.
+    let too_long = "x".repeat(33);
+    for bad in [
+        "a/b",
+        "qa!",
+        "bell\u{7}",
+        "--",
+        "_",
+        " - _ ",
+        too_long.as_str(),
+        "prod",
+        "Production",
+        "other",
+        "local",
+    ] {
+        let result = again
+            .create_item_as_operator(&ctx, named("Bad name", Environment::Other, Some(bad)))
+            .await;
+        let Err(CoreError::Validation(list)) = result else {
+            panic!("{bad:?} should be refused: {result:?}")
+        };
+        assert!(
+            list.iter().any(|p| p.field == "environment_name"),
+            "{bad:?}: {list:?}"
+        );
+    }
+    let longest = "x".repeat(32);
+    for good in ["qa", "pre-prod", "UAT_2", "préprod", longest.as_str()] {
+        again
+            .create_item_as_operator(
+                &ctx,
+                named(&format!("Good {good}"), Environment::Other, Some(good)),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{good:?} should be accepted: {e:?}"));
+    }
+}
+
 #[tokio::test]
 async fn use_count_survives_a_restart() {
     let fx = Fx::new().await;

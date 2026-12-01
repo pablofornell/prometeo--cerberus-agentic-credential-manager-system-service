@@ -33,6 +33,8 @@ pub enum SetupState {
 pub struct RemoteSetupCheckView {
     /// The address the setup connects to: the one in the code, or the one the person chose.
     pub url: String,
+    /// The named vault the code is for (ADR-0036). `null`: the first vault of the server.
+    pub vault: Option<String>,
     /// The setup state of the server.
     pub state: SetupState,
     /// The server version.
@@ -87,7 +89,11 @@ pub fn chosen_url(url: Option<&str>) -> IpcResult<Option<String>> {
 /// # Errors
 /// `conflict` when the server has a vault, `remote_protocol_mismatch` when it says something this
 /// desktop does not know.
-pub fn check_view(url: &str, health: SetupHealth) -> IpcResult<RemoteSetupCheckView> {
+pub fn check_view(
+    url: &str,
+    vault: Option<String>,
+    health: SetupHealth,
+) -> IpcResult<RemoteSetupCheckView> {
     if health.vault != "no_vault" {
         return Err(IpcError::new("conflict", "this server already has a vault"));
     }
@@ -103,6 +109,7 @@ pub fn check_view(url: &str, health: SetupHealth) -> IpcResult<RemoteSetupCheckV
     };
     Ok(RemoteSetupCheckView {
         url: url.to_owned(),
+        vault,
         state,
         version: health.version,
     })
@@ -212,28 +219,46 @@ mod tests {
     fn a_waiting_server_has_a_state_and_any_other_is_refused() {
         let url = "https://vault.example.test:7373";
         assert_eq!(
-            check_view(url, health("no_vault", Some("pending")))
+            check_view(url, None, health("no_vault", Some("pending")))
                 .expect("pending")
                 .state,
             SetupState::Pending
         );
         assert_eq!(
-            check_view(url, health("no_vault", Some("locked_out")))
+            check_view(url, None, health("no_vault", Some("locked_out")))
                 .expect("locked")
                 .state,
             SetupState::LockedOut
         );
         assert_eq!(
-            check_view(url, health("sealed", None))
+            check_view(url, None, health("sealed", None))
                 .expect_err("has a vault")
                 .code,
             "conflict"
         );
         assert_eq!(
-            check_view(url, health("no_vault", None))
+            check_view(url, None, health("no_vault", None))
                 .expect_err("unknown")
                 .code,
             "remote_protocol_mismatch"
+        );
+    }
+
+    #[test]
+    fn the_check_of_a_code_for_a_named_vault_names_the_vault() {
+        let url = "https://vault.example.test:7373";
+        let view = check_view(
+            url,
+            Some("work".to_owned()),
+            health("no_vault", Some("pending")),
+        )
+        .expect("pending");
+        assert_eq!(view.vault.as_deref(), Some("work"));
+        assert_eq!(
+            check_view(url, Some("work".to_owned()), health("locked", None))
+                .expect_err("the vault exists")
+                .code,
+            "conflict"
         );
     }
 

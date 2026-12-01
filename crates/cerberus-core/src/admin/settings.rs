@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use cerberus_types::FieldProblem;
+use cerberus_types::{FieldProblem, OperatorRole};
 use serde_json::Value;
 
 use crate::context::OperatorContext;
@@ -111,6 +111,9 @@ impl VaultService {
         key: &str,
         value: Value,
     ) -> Result<SettingsView, CoreError> {
+        // Every vault setting weakens or tunes the protection (locking, lease and approval limits):
+        // a USB session leaves them as they are (ADR-0035 point 6).
+        drop(self.authorize_phrase(ctx, OperatorRole::Viewer).await?);
         match key {
             lock_keys::IDLE_LOCK_SECONDS
             | lock_keys::MAX_UNLOCKED_SECONDS

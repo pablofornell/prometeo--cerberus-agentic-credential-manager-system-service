@@ -62,3 +62,13 @@
   .remote-facts { grid-template-columns: 1fr; gap: 0; }
   .remote-facts dd { margin-bottom: var(--s-1_5); }
 }
+
+/* The vaults of a server with more than one (ADR-0036): a radio per vault; one that this device cannot open is dimmed
+   and says what to do. */
+.remote-vaults { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.remote-vaults legend { padding: 0; margin-bottom: var(--s-1); font-weight: 500; color: var(--c-text-primary); }
+.remote-vault { display: grid; grid-template-columns: auto max-content minmax(0, 1fr); align-items: baseline; gap: var(--s-1) var(--s-2); }
+.remote-vault .name { color: var(--c-text-primary); }
+.remote-vault .state { color: var(--c-text-muted); font-size: var(--t-caption-size); }
+.remote-vault .hint { grid-column: 2 / -1; color: var(--c-text-muted); font-size: var(--t-caption-size); line-height: var(--t-caption-line); }
+.remote-vault:has(input:disabled) .name { color: var(--c-text-muted); }

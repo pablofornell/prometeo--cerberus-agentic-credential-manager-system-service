@@ -14,6 +14,7 @@ put the token in a command line.
 | Variable | Meaning |
 |---|---|
 | `CERBERUS_URL` | Service URL. Default `https://127.0.0.1:7373`. Must be `https`. |
+| `CERBERUS_VAULT` | The vault of a server that hosts more than one ([daemon guide](cerberusd.md#8-more-than-one-vault-on-one-server-adr-0036)). The shim then talks to `<url>/vaults/<name>`. Empty or `default`: the default vault. Keep `CERBERUS_URL` without a path. |
 | `CERBERUS_TOKEN_FILE` | File with the token. Mode `0600`. Better than `CERBERUS_TOKEN`. |
 | `CERBERUS_TOKEN` | The token itself. Use only when the host cannot read a file. |
 | `CERBERUS_CA_FILE` | PEM file of the Cerberus CA (export it from the app). Also read as `CERBERUS_CA_CERT`. |

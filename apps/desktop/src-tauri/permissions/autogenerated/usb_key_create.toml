@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-key-create"
+description = "Enables the usb_key_create command without any pre-configured scope."
+commands.allow = ["usb_key_create"]
+
+[[permission]]
+identifier = "deny-usb-key-create"
+description = "Denies the usb_key_create command without any pre-configured scope."
+commands.deny = ["usb_key_create"]

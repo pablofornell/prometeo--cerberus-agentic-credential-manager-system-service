@@ -33,6 +33,9 @@ struct Connection {
     /// Service URL (default https://127.0.0.1:7373).
     #[arg(long, env = "CERBERUS_URL", global = true)]
     url: Option<String>,
+    /// The vault of the server to use (default: the default vault). The client then talks to `<url>/vaults/<name>`.
+    #[arg(long, env = "CERBERUS_VAULT", global = true)]
+    vault: Option<String>,
     /// File that holds the token (mode 0600).
     #[arg(long, env = "CERBERUS_TOKEN_FILE", global = true)]
     token_file: Option<PathBuf>,
@@ -247,6 +250,7 @@ fn main() -> ExitCode {
 async fn execute(cli: Cli) -> i32 {
     let overrides = Overrides {
         url: cli.conn.url,
+        vault: cli.conn.vault,
         token_file: cli.conn.token_file,
         ca_file: cli.conn.ca_file,
         ca_pin: cli.conn.ca_pin,

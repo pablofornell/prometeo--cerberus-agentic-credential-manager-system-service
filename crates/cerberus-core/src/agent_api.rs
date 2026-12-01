@@ -865,6 +865,7 @@ impl AgentApi {
                 .unwrap_or_else(|| default_category(kind).to_owned()),
             tags: input.tags,
             environment: input.environment,
+            environment_name: None,
             target: input.target,
             custom: input.custom,
             expires_at,

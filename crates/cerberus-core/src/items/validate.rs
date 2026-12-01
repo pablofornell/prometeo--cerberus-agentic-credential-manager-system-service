@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cerberus_crypto::SecretString;
-use cerberus_types::{FieldProblem, ItemKind};
+use cerberus_types::{Environment, FieldProblem, ItemKind};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -23,6 +23,8 @@ const MAX_TAGS: usize = 20;
 const MAX_CUSTOM: usize = 20;
 const MAX_ENV_VARS: usize = 100;
 const MAX_URL: usize = 2_048;
+/// Longest name of an `other` environment, in characters.
+pub const MAX_ENV_NAME: usize = 32;
 
 struct Problems(Vec<FieldProblem>);
 
@@ -130,6 +132,42 @@ pub(crate) fn agent_payload_problems(payload: &Payload) -> Vec<FieldProblem> {
         .collect()
 }
 
+/// The form of an environment name that is stored: trimmed, runs of white space reduced to one
+/// space, `None` when empty or when the environment is not `Other` (only `Other` has a name).
+#[must_use]
+pub fn normalize_environment_name(env: Environment, name: Option<&str>) -> Option<String> {
+    if env != Environment::Other {
+        return None;
+    }
+    name.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|n| !n.is_empty())
+}
+
+/// The rule an environment name breaks, or `None` when it is fine. Call it on the normalized form.
+/// A name is 1..=32 letters, digits, `-`, `_` and single spaces with at least one letter or digit
+/// (`--` would match nothing), and is not one of the
+/// environments the radio buttons already name (`dev`, `prod`, `stage`, `local`, `other`, ...).
+#[must_use]
+pub fn environment_name_problem(name: &str) -> Option<&'static str> {
+    let len = name.chars().count();
+    if !(1..=MAX_ENV_NAME).contains(&len) {
+        return Some("must be 1..32 characters");
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+    {
+        return Some("may only contain letters, digits, - _ and spaces");
+    }
+    if !name.chars().any(char::is_alphanumeric) {
+        return Some("must contain a letter or digit");
+    }
+    if crate::resolve::parse_environment(name).is_some() {
+        return Some("is already one of dev, staging, prod or other: choose that one");
+    }
+    None
+}
+
 /// Trims text fields and turns empty optional texts into `None`. Validation runs on this form.
 pub(crate) fn normalize_input<P>(mut input: ItemInput<P>) -> ItemInput<P> {
     let trim = |s: &mut String| *s = s.trim().to_owned();
@@ -144,6 +182,8 @@ pub(crate) fn normalize_input<P>(mut input: ItemInput<P>) -> ItemInput<P> {
     trim(&mut input.category);
     trim_opt(&mut input.role_label);
     trim_opt(&mut input.target);
+    input.environment_name =
+        normalize_environment_name(input.environment, input.environment_name.as_deref());
     input.tags.iter_mut().for_each(trim);
     input.custom = std::mem::take(&mut input.custom)
         .into_iter()
@@ -178,6 +218,13 @@ pub(crate) fn validate_fields<P>(input: &ItemInput<P>, kind: ItemKind) -> Vec<Fi
     p.opt_text("role_label", input.role_label.as_ref(), 64);
     p.text("category", &input.category, 1, 64);
     p.opt_text("target", input.target.as_ref(), 512);
+    if let Some(problem) = input
+        .environment_name
+        .as_deref()
+        .and_then(environment_name_problem)
+    {
+        p.add("environment_name", problem);
+    }
     if input.tags.len() > MAX_TAGS {
         p.add("tags", "at most 20 tags");
     }

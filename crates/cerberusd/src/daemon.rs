@@ -21,7 +21,8 @@ use cerberus_api::tls::{
     CaExport, LocalCa, LocalCaIssuer, TlsPaths, leaf_issued_by, leaf_names, renew_leaf_if_needed,
 };
 use cerberus_api::{
-    AdminConfig, AdminState, ApiConfig, AppState, RunningServer, ServerError, start,
+    AdminConfig, AdminState, ApiConfig, AppState, RunningServer, ServerError, UnservedCaIssuer,
+    start,
 };
 use cerberus_core::vault::KeyCustody;
 use cerberus_core::{AdminAudit, AdminEventKind, CoreConfig, CoreError, VaultService};
@@ -32,7 +33,8 @@ use tokio::task::JoinHandle;
 
 use crate::config::Config;
 use crate::setup::{self, Waited};
-use crate::unlock::{self, SocketContext, registry_path};
+use crate::unlock::{self, SocketContext, Target, registry_path};
+use crate::vaults::Vaults;
 
 /// The vault file in the data directory.
 pub const VAULT_FILE: &str = "vault.cerberus";
@@ -100,7 +102,7 @@ fn registry_error(path: PathBuf, source: ClientsError) -> DaemonError {
 }
 
 /// Loads the admin client registry.
-fn load_admin(data_dir: &Path, config: &Config) -> Result<AdminState, DaemonError> {
+pub(crate) fn load_admin(data_dir: &Path, config: &Config) -> Result<AdminState, DaemonError> {
     let path = registry_path(data_dir);
     let clients =
         AdminClients::load(&path).map_err(|source| registry_error(path.clone(), source))?;
@@ -138,6 +140,19 @@ pub(crate) fn core_config(config: &Config, tls: &TlsPaths) -> CoreConfig {
         max_unlocked_default: config.max_unlocked(),
         data_dir: config.data_dir.clone(),
         ca_issuer: Arc::new(LocalCaIssuer::new(tls.clone(), config.host_names.clone())),
+    }
+}
+
+/// The core settings of a **named** vault (ADR-0036): as the default vault, but its data directory is its own folder,
+/// and its CA is made only because the vault file needs one: no leaf is written and none is served, since the server
+/// has one TLS identity, the CA and leaf of the default vault.
+pub(crate) fn named_core_config(config: &Config) -> CoreConfig {
+    CoreConfig {
+        approvals_available: config.admin.enabled,
+        idle_lock_default: config.idle_lock(),
+        max_unlocked_default: config.max_unlocked(),
+        data_dir: config.data_dir.clone(),
+        ca_issuer: Arc::new(UnservedCaIssuer),
     }
 }
 
@@ -261,6 +276,8 @@ where
         announce_admin(&core, admin).await;
     }
     let tasks = core.spawn_background();
+    // The socket first: it is the lock of the one daemon per data directory. A second daemon must stop here, before
+    // it touches a named vault (its setup code, the temporary files of a setup, the audit log).
     let listener = match bind_socket(&config.data_dir, &core, admin.as_deref()).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -270,12 +287,34 @@ where
             return Err(error);
         }
     };
-    let socket_task = tokio::spawn(unlock::accept_loop(
-        listener,
-        SocketContext {
+    let vaults = Vaults::new(
+        config,
+        options,
+        Target {
             core: core.clone(),
             admin: admin.clone(),
             data_dir: config.data_dir.clone(),
+        },
+    );
+    if let Err(error) = vaults.load().await {
+        drop(listener);
+        if let Err(remove) = std::fs::remove_file(&socket) {
+            tracing::warn!(%remove, "could not remove the unlock socket");
+        }
+        for task in tasks {
+            task.abort();
+        }
+        return Err(error);
+    }
+    let socket_task = tokio::spawn(unlock::accept_loop(
+        listener,
+        SocketContext {
+            default: Target {
+                core: core.clone(),
+                admin: admin.clone(),
+                data_dir: config.data_dir.clone(),
+            },
+            vaults: vaults.clone(),
         },
     ));
 
@@ -284,7 +323,7 @@ where
     let mut http: Option<Http> = None;
     let started = async {
         if leaf_usable(&core, &tls).await {
-            http = Some(start_http(&core, config, &tls, admin.as_ref()).await?);
+            http = Some(start_http(&core, config, &tls, admin.as_ref(), &vaults).await?);
         }
         let addrs = http
             .as_ref()
@@ -303,7 +342,7 @@ where
                 () = &mut stop => {}
                 () = wait_unlocked(&core) => {
                     renew_leaf_now(&core, config, &tls).await?;
-                    http = Some(start_http(&core, config, &tls, admin.as_ref()).await?);
+                    http = Some(start_http(&core, config, &tls, admin.as_ref(), &vaults).await?);
                 }
             }
         }
@@ -313,7 +352,7 @@ where
         Ok::<(), DaemonError>(())
     }
     .await;
-    shutdown(&core, http, tasks, socket_task, &socket).await;
+    shutdown(&core, &vaults, http, tasks, socket_task, &socket).await;
     started?;
     Ok(Some(core))
 }
@@ -322,6 +361,7 @@ where
 /// gone before the listener closes. The socket stops first, so no unlock can start after the lock.
 async fn shutdown(
     core: &VaultService,
+    vaults: &Vaults,
     http: Option<Http>,
     tasks: Vec<JoinHandle<()>>,
     socket_task: JoinHandle<()>,
@@ -330,6 +370,9 @@ async fn shutdown(
     socket_task.abort();
     // The socket is closed when the task is gone, and a new daemon in this process binds it again at once.
     drop(socket_task.await);
+    // The named vaults first: a setup that runs signs the certificate of its client with the CA of the default vault, so
+    // that vault must still be unlocked while the setup finishes (and its vault is locked right after).
+    vaults.shutdown().await;
     if let Err(error) = core.lock(LockReason::Quit).await {
         tracing::error!(%error, "lock on stop failed");
     }
@@ -348,7 +391,7 @@ async fn shutdown(
 
 /// The admin API is on: a `warn` line with the enrolment count and `admin.api_start` in the audit
 /// log (through `audit_pending`, since the vault starts sealed) (ADR-0034 point 2.4).
-async fn announce_admin(core: &VaultService, admin: &AdminState) {
+pub(crate) async fn announce_admin(core: &VaultService, admin: &AdminState) {
     let live = admin.clients().live_count(core.clock().now());
     tracing::warn!(
         enrolled = live,
@@ -421,6 +464,7 @@ async fn start_http(
     config: &Config,
     tls: &TlsPaths,
     admin: Option<&Arc<AdminState>>,
+    vaults: &Vaults,
 ) -> Result<Http, DaemonError> {
     let mut api = ApiConfig::loopback(tls.clone());
     api.bind = config.listen_addrs();
@@ -436,6 +480,8 @@ async fn start_http(
         state: Arc::clone(state),
     });
     let state = AppState::new(core.clone(), &api);
+    // The named vaults go in the registry of this state: the same listener serves them under `/vaults/{name}`.
+    vaults.attach(&state);
     // `/mcp` is mounted next to `/v1`. Its router already has the token check (ADR-0029).
     let app = cerberus_api::app(&state, cerberus_mcp::mcp_router(&state));
     let server = start(&api, state.clone(), app).await?;

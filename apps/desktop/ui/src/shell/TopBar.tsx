@@ -4,6 +4,7 @@ import { useRemote } from "../state/backendMode";
 import { Icon, Kbd } from "../ui";
 import { screenById, type ScreenDef } from "./screens";
 import { openOverlay } from "./uiStore";
+import { serverName } from "../remote/serverName";
 
 /**
  * Page title (the h1), crumb, page actions slot and palette trigger. The lock state and the auto-lock countdown
@@ -28,7 +29,7 @@ export function TopBar({ screen, setSlot }: { screen: ScreenDef; setSlot: (el: H
         {remote && (
           <Link className={remote.reachable ? "remote-badge" : "remote-badge off"} href="/settings" title={t("remote.badge.title", { url: remote.url })} data-testid="remote-badge">
             <Icon name={remote.reachable ? "server" : "serverOff"} />
-            <span>{t("remote.badge", { label: remote.label })}</span>
+            <span>{t("remote.badge", { label: serverName(remote.label, remote.vault) })}</span>
           </Link>
         )}
         <button type="button" className="palette-trigger" aria-keyshortcuts="Control+K Meta+K" onClick={() => openOverlay("palette")}>

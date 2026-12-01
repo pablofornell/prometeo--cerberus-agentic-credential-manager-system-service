@@ -17,6 +17,31 @@ pub const RPC_PREFIX: &str = "/admin/v1/rpc/";
 /// `GET`: the live UI events (server-sent events). Needs a session.
 pub const EVENTS_PATH: &str = "/admin/v1/events";
 
+/// `GET`: the vaults of the server and whether this device is enrolled in each (ADR-0036). Needs a device that is
+/// enrolled in any vault; no session.
+pub const VAULTS_PATH: &str = "/admin/v1/vaults";
+
+/// One vault in the answer of `GET /admin/v1/vaults`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultItemView {
+    /// The vault name; `default` for the default vault.
+    pub name: String,
+    /// True for the default vault.
+    pub default: bool,
+    /// `locked`, `unlocked` or `no_vault`.
+    pub vault: String,
+    /// True when the device of the call is enrolled in this vault.
+    #[serde(default)]
+    pub enrolled: Option<bool>,
+}
+
+/// The answer of `GET /admin/v1/vaults`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultListView {
+    /// The default vault first, then the named ones by name.
+    pub vaults: Vec<VaultItemView>,
+}
+
 /// Prefix of an admin session token (`cas_<session id>.<secret>`). Secret scanners look for it.
 pub const SESSION_TOKEN_PREFIX: &str = "cas_";
 
@@ -86,7 +111,13 @@ mod tests {
 
     #[test]
     fn paths_are_under_admin_v1() {
-        for path in [HELLO_PATH, SESSION_PATH, RPC_PREFIX, EVENTS_PATH] {
+        for path in [
+            HELLO_PATH,
+            SESSION_PATH,
+            RPC_PREFIX,
+            EVENTS_PATH,
+            VAULTS_PATH,
+        ] {
             assert!(path.starts_with("/admin/v1/"), "{path}");
         }
     }

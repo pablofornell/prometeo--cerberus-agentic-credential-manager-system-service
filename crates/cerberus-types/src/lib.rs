@@ -8,6 +8,7 @@ pub mod env;
 pub mod error;
 pub mod ids;
 pub mod text;
+pub mod vault_name;
 pub mod wire;
 
 pub use clock::{Clock, ManualClock, Stopwatch, SystemClock, T0, t0};

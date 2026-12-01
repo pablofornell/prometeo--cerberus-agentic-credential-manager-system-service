@@ -89,7 +89,7 @@ function DrawerBody({ item, canEdit, canReveal, agentNames, operatorNames, onClo
           {item.title}
         </h2>
         <div className="row-inline">
-          <EnvBadge env={item.environment} />
+          <EnvBadge env={item.environment} name={item.environment_name} />
           {item.role_label && <RoleChip role={item.role_label} />}
           {item.tags.map((tag) => (
             <span key={tag} className="tag">

@@ -163,7 +163,7 @@ pub async fn backup_restore(
     let ctx = if core.state() == VaultStateKind::NoVault {
         None
     } else {
-        Some(state.operator().await?.1)
+        Some(state.phrase_operator().await?.1)
     };
     core.authorize_restore(ctx.as_ref()).await?;
     // The swap would rename the link, not the vault it points to, and the next start would not

@@ -12,6 +12,7 @@ export type KnownErrorCode =
   | "not_found"
   | "forbidden"
   | "role_not_allowed"
+  | "phrase_required"
   | "bad_credentials"
   | "too_many_failures"
   | "validation_failed"

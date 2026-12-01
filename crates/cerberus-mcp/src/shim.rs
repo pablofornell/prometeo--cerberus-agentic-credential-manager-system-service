@@ -42,7 +42,8 @@ pub struct ShimConfig {
 }
 
 impl ShimConfig {
-    /// Reads the settings from the environment (ADR-0029): `CERBERUS_URL`, `CERBERUS_TOKEN` or
+    /// Reads the settings from the environment (ADR-0029): `CERBERUS_URL`, `CERBERUS_VAULT` (the
+    /// vault of the server; default: the default vault), `CERBERUS_TOKEN` or
     /// `CERBERUS_TOKEN_FILE`, and `CERBERUS_CA_FILE` (also `CERBERUS_CA_CERT`) and/or `CERBERUS_CA_PIN`
     /// (also `CERBERUS_PIN`). Without a CA file or a pin it refuses to start.
     ///
@@ -457,6 +458,7 @@ async fn end_session(http: &PinnedHttps, session: &Shared) {
         path: MCP_PATH,
         headers: vec![(SESSION_HEADER, id.as_str())],
         body: None,
+        at_root: false,
     };
     if http.send(request).await.is_err() {
         tracing::debug!("the session could not be ended");

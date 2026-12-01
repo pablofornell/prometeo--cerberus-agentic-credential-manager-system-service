@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use cerberus_crypto::{
-    CryptoError, KdfParams, KeySlotSet, KeyTree, RecoveryKey, SecretString, Vmk,
+    CryptoError, KdfParams, KeySlotSet, KeyTree, RecoveryKey, SecretString, UsbKey, Vmk,
 };
 use cerberus_store::{
     CancelReport, FORMAT_VERSION, HeaderRow, IndexRows, KeySlotRow, RevokeReport, SettingRow,
@@ -78,6 +78,32 @@ pub struct OperatorInfo {
     pub last_unlock_at: Option<Timestamp>,
 }
 
+/// One USB access key slot as the settings and the unlock screen list it. Plain data, like
+/// [`OperatorInfo`]: the list works while the vault is sealed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsbKeyInfo {
+    /// Key slot ID. The key file of the stick names it.
+    pub id: KeySlotId,
+    /// Label the owner gave the stick.
+    pub label: String,
+    /// When the key was made.
+    pub created_at: Timestamp,
+    /// Last successful unlock with this key.
+    pub last_unlock_at: Option<Timestamp>,
+}
+
+/// Result of [`KeyCustody::add_usb_key`]: the new slot and its key. The caller writes the key to
+/// the stick and drops it; it is not stored anywhere else.
+#[derive(Debug)]
+pub struct NewUsbKey {
+    /// Key slot ID.
+    pub id: KeySlotId,
+    /// The vault the slot belongs to.
+    pub vault_id: VaultId,
+    /// The key.
+    pub key: UsbKey,
+}
+
 /// Key custody (docs/interfaces.md section 4). [`VaultService`] implements it.
 pub trait KeyCustody: Send + Sync {
     /// Makes a new vault and unlocks it as its owner. Only in state `NoVault`.
@@ -95,6 +121,14 @@ pub trait KeyCustody: Send + Sync {
     fn unlock_with_recovery(
         &self,
         recovery: RecoveryKey,
+    ) -> impl Future<Output = Result<OperatorContext, CoreError>> + Send;
+    /// Unlocks with the USB key of one slot (role owner, ADR-0035). A wrong key, an unknown slot
+    /// and a slot of another kind are failed tries: they count in the back-off and write
+    /// `vault.unlock_failed`.
+    fn unlock_with_usb_key(
+        &self,
+        slot: KeySlotId,
+        key: UsbKey,
     ) -> impl Future<Output = Result<OperatorContext, CoreError>> + Send;
     /// Locks. Does nothing when the vault is not unlocked.
     fn lock(&self, reason: LockReason) -> impl Future<Output = Result<(), CoreError>> + Send;
@@ -133,6 +167,22 @@ pub trait KeyCustody: Send + Sync {
         current: SecretString,
         new: SecretString,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+    /// The USB key slots. Works while sealed.
+    fn list_usb_keys(&self) -> impl Future<Output = Result<Vec<UsbKeyInfo>, CoreError>> + Send;
+    /// Adds a USB key slot with a new random key. Owner only. The caller must write the key to
+    /// the stick, and call [`KeyCustody::remove_usb_key`] when that fails.
+    fn add_usb_key(
+        &self,
+        ctx: &OperatorContext,
+        label: String,
+    ) -> impl Future<Output = Result<NewUsbKey, CoreError>> + Send;
+    /// Deletes a USB key slot, so its stick no longer opens the vault. Owner only; not the slot
+    /// of the caller's own session.
+    fn remove_usb_key(
+        &self,
+        ctx: &OperatorContext,
+        id: KeySlotId,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
     /// Replaces the recovery key and returns the new text (shown once). Owner only.
     fn rotate_recovery_key(
         &self,
@@ -144,6 +194,7 @@ pub trait KeyCustody: Send + Sync {
 enum Credential {
     Phrase(OperatorId, SecretString),
     Recovery(RecoveryKey),
+    UsbKey(KeySlotId, UsbKey),
 }
 
 fn problem(field: &str, text: &str) -> CoreError {
@@ -252,6 +303,7 @@ impl VaultService {
                 role: OperatorRole::Owner,
                 unlocked_at: now,
                 via_recovery: false,
+                via_usb: false,
             },
             vault_id,
             vmk: Arc::new(vmk),
@@ -318,13 +370,15 @@ impl VaultService {
         let set = slot_set(header.vault_id, &rows)?;
 
         let via_recovery = matches!(credential, Credential::Recovery(_));
+        let via_usb = matches!(credential, Credential::UsbKey(..));
         let attempted = match &credential {
             Credential::Phrase(operator, _) => operator.to_string(),
             Credential::Recovery(_) => "recovery".to_owned(),
+            Credential::UsbKey(..) => "usb_key".to_owned(),
         };
         let opened = match credential {
             Credential::Phrase(operator, phrase) => {
-                if set.get(&operator).is_none_or(|slot| slot.is_recovery()) {
+                if set.get(&operator).is_none_or(|slot| !slot.is_passphrase()) {
                     // Unknown or removed operator: a failed unlock, without running the KDF.
                     Err(CryptoError::Integrity)
                 } else {
@@ -333,6 +387,15 @@ impl VaultService {
                             .map(|(v, _)| (v, operator))
                     })
                     .await?
+                }
+            }
+            Credential::UsbKey(id, key) => {
+                if set.get(&id).is_none_or(|slot| !slot.is_usb_key()) {
+                    // Unknown or removed slot (a revoked stick): a failed unlock.
+                    Err(CryptoError::Integrity)
+                } else {
+                    blocking_raw(move || set.unlock_usb_key(&id, &key).map(|(v, _)| (v, id)))
+                        .await?
                 }
             }
             Credential::Recovery(recovery) => {
@@ -386,6 +449,7 @@ impl VaultService {
                 role,
                 unlocked_at: now,
                 via_recovery,
+                via_usb,
             },
             vault_id: header.vault_id,
             vmk: Arc::new(vmk),
@@ -431,6 +495,8 @@ impl VaultService {
         self.finish_deferred_panic(&unlocked, now).await;
         let kind = if via_recovery {
             EventType::VaultUnlockRecovery
+        } else if via_usb {
+            EventType::VaultUnlockUsb
         } else {
             EventType::VaultUnlock
         };
@@ -485,8 +551,8 @@ impl VaultService {
         backoff::check(&header, now)?;
         let rows = store.key_slots().await?;
         let set = slot_set(header.vault_id, &rows)?;
-        if set.get(&operator).is_none_or(|slot| slot.is_recovery()) {
-            // Unknown or removed operator, or the recovery slot: a failed try, without the KDF.
+        if set.get(&operator).is_none_or(|slot| !slot.is_passphrase()) {
+            // Unknown or removed operator, or a slot without a phrase: a failed try, without the KDF.
             return Err(self.phrase_check_failed(operator, now).await);
         }
         if operator != session.operator_id {
@@ -815,6 +881,16 @@ impl KeyCustody for VaultService {
         Ok(ctx)
     }
 
+    async fn unlock_with_usb_key(
+        &self,
+        slot: KeySlotId,
+        key: UsbKey,
+    ) -> Result<OperatorContext, CoreError> {
+        let ctx = self.unlock_impl(Credential::UsbKey(slot, key)).await?;
+        self.after_unlock().await;
+        Ok(ctx)
+    }
+
     async fn lock(&self, reason: LockReason) -> Result<(), CoreError> {
         self.lock_inner(reason, None).await.map(|_| ())
     }
@@ -873,6 +949,22 @@ impl KeyCustody for VaultService {
         new: SecretString,
     ) -> Result<(), CoreError> {
         self.change_phrase_with_kdf(ctx, current, new, None).await
+    }
+
+    async fn list_usb_keys(&self) -> Result<Vec<UsbKeyInfo>, CoreError> {
+        self.list_usb_keys_impl().await
+    }
+
+    async fn add_usb_key(
+        &self,
+        ctx: &OperatorContext,
+        label: String,
+    ) -> Result<NewUsbKey, CoreError> {
+        self.add_usb_key_impl(ctx, label).await
+    }
+
+    async fn remove_usb_key(&self, ctx: &OperatorContext, id: KeySlotId) -> Result<(), CoreError> {
+        self.remove_usb_key_impl(ctx, id).await
     }
 
     async fn rotate_recovery_key(&self, ctx: &OperatorContext) -> Result<SecretString, CoreError> {

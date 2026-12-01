@@ -5,14 +5,16 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use cerberus_core::auth::SourceLimits;
 use cerberus_core::{AgentApi, VaultService};
 use cerberus_ssh_agent::SshBridge;
 use tokio::sync::watch;
 
 use crate::admin::{AdminConfig, AdminState};
-use crate::idle::Owners;
+use crate::idle::{ConnOwner, Owners};
 use crate::server::ServerError;
 use crate::tls::{TlsPaths, leaf_names};
+use crate::vaults::VaultRegistry;
 
 /// The default port (ADR-0023).
 pub const DEFAULT_PORT: u16 = 7373;
@@ -139,21 +141,32 @@ impl ApiConfig {
     }
 }
 
-struct Inner {
-    core: VaultService,
+/// What every vault of one server shares (ADR-0036): the host and limit settings, the shutdown
+/// signal, the log throttle, the limits of the source IPs and the registry of the named vaults.
+struct Shared {
     hosts: Vec<String>,
     limits: ApiLimits,
     warned: Mutex<HashMap<IpAddr, i64>>,
-    /// The agent each authenticated connection belongs to (NEW-6).
-    owners: Arc<Owners>,
     shutdown: watch::Sender<bool>,
+    /// The limits of failed token checks by source IP, one for the whole server, so N vaults
+    /// do not give a source N times the budget (ADR-0030, ADR-0036 point 4).
+    source: Arc<SourceLimits>,
+    vaults: VaultRegistry,
+}
+
+struct Inner {
+    core: VaultService,
+    /// The agent each authenticated connection belongs to (NEW-6). One table per vault.
+    owners: Arc<Owners>,
     /// The shared ssh-agent bridge of the core (T22). Holding it keeps its sockets open.
     ssh: SshBridge,
     /// The admin API state, when the host turned it on (ADR-0034).
     admin: Option<Arc<AdminState>>,
+    shared: Arc<Shared>,
 }
 
-/// The state of every handler. Cheap to clone.
+/// The state of every handler of one vault. Cheap to clone. The states of the vaults of one server
+/// share the settings, the shutdown signal and the source limits (see [`AppState::for_vault`]).
 #[derive(Clone)]
 pub struct AppState {
     inner: Arc<Inner>,
@@ -171,25 +184,51 @@ const WARN_EVERY_MS: i64 = 60_000;
 const WARN_TABLE_MAX: usize = 4096;
 
 impl AppState {
-    /// The state for a core service and a config.
+    /// The state for a core service and a config: the state of the default vault, and the root of
+    /// the vaults of the server.
     #[must_use]
     pub fn new(core: VaultService, config: &ApiConfig) -> Self {
         let (shutdown, _) = watch::channel(false);
         let ssh = SshBridge::shared(&core);
+        let shared = Arc::new(Shared {
+            hosts: config
+                .allowed_hosts
+                .iter()
+                .map(|host| host.to_ascii_lowercase())
+                .collect(),
+            limits: config.limits.clone(),
+            warned: Mutex::new(HashMap::new()),
+            shutdown,
+            source: core.auth().source_limits(),
+            vaults: VaultRegistry::default(),
+        });
         Self {
             inner: Arc::new(Inner {
                 core,
-                hosts: config
-                    .allowed_hosts
-                    .iter()
-                    .map(|host| host.to_ascii_lowercase())
-                    .collect(),
-                limits: config.limits.clone(),
-                warned: Mutex::new(HashMap::new()),
                 owners: Owners::new(config.limits.max_connections_per_agent),
-                shutdown,
                 ssh,
                 admin: config.admin.as_ref().map(|admin| Arc::clone(&admin.state)),
+                shared,
+            }),
+        }
+    }
+
+    /// The state of another vault of the same server. It shares the host and limit settings, the
+    /// shutdown signal, the log throttle and the registry of this state, and `core` is made to use
+    /// the same source limits (failed token checks by IP), so a source has one budget for the
+    /// whole server. `admin` is the admin state of that vault, when the admin API is on.
+    #[must_use]
+    pub fn for_vault(&self, core: VaultService, admin: Option<Arc<AdminState>>) -> Self {
+        let shared = Arc::clone(&self.inner.shared);
+        core.auth().share_source_limits(&shared.source);
+        let ssh = SshBridge::shared(&core);
+        Self {
+            inner: Arc::new(Inner {
+                core,
+                owners: Owners::new(shared.limits.max_connections_per_agent),
+                ssh,
+                admin,
+                shared,
             }),
         }
     }
@@ -218,8 +257,15 @@ impl AppState {
         self.inner.core.agent_api()
     }
 
+    /// The registry of the named vaults of the server this state belongs to (ADR-0036). It is the
+    /// same for every vault state of one server.
+    #[must_use]
+    pub fn vaults(&self) -> &VaultRegistry {
+        &self.inner.shared.vaults
+    }
+
     pub(crate) fn limits(&self) -> &ApiLimits {
-        &self.inner.limits
+        &self.inner.shared.limits
     }
 
     pub(crate) fn owners(&self) -> &Arc<Owners> {
@@ -227,21 +273,44 @@ impl AppState {
     }
 
     pub(crate) fn host_allowed(&self, host: &str) -> bool {
-        self.inner.hosts.iter().any(|allowed| allowed == host)
+        self.inner
+            .shared
+            .hosts
+            .iter()
+            .any(|allowed| allowed == host)
     }
 
     pub(crate) fn shutdown_signal(&self) -> watch::Receiver<bool> {
-        self.inner.shutdown.subscribe()
+        self.inner.shared.shutdown.subscribe()
     }
 
     pub(crate) fn begin_shutdown(&self) {
-        self.inner.shutdown.send_replace(true);
+        self.inner.shared.shutdown.send_replace(true);
+    }
+
+    /// True while the owner of an authenticated connection is still valid in this vault or in a
+    /// named vault of the server. Ids are random, so the first vault that knows the owner decides;
+    /// every request is checked again by its own vault.
+    pub(crate) fn owner_live(&self, owner: ConnOwner) -> bool {
+        let live = |state: &Self| {
+            let core = state.core();
+            match owner {
+                ConnOwner::Agent(agent, key) => {
+                    core.auth().key_active(&agent, &key, core.clock().now())
+                }
+                ConnOwner::Admin(session) => state
+                    .admin()
+                    .is_some_and(|admin| admin.session_live(core, session)),
+            }
+        };
+        live(self) || self.vaults().ready_states().iter().any(live)
     }
 
     /// True when a warning for this IP is due now. At most one per minute per IP.
     pub(crate) fn warn_due(&self, ip: IpAddr, now_ms: i64) -> bool {
         let mut table = self
             .inner
+            .shared
             .warned
             .lock()
             .unwrap_or_else(PoisonError::into_inner);

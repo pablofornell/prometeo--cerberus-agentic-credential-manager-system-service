@@ -294,6 +294,7 @@ mod tests {
             category: z("Web login"),
             tags: vec![z("billing")],
             environment: env,
+            environment_name: None,
             target: Some(z("https://shop.example.test")),
             created_by: CreatedBy::Operator(cerberus_types::KeySlotId::generate()),
             max_uses: None,
@@ -505,6 +506,34 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&encode_item_meta(&meta).unwrap()).unwrap();
         assert_eq!(json["kind"], "web_login");
+        // Metadata from before environment names has none, and writes none back.
+        assert!(meta.environment_name.is_none());
+        assert!(json.get("environment_name").is_none());
+    }
+
+    /// The name of an `other` environment is in the sealed JSON, and a record without it (every
+    /// record written before the field existed) still decodes.
+    #[test]
+    fn an_environment_name_round_trips_through_the_sealed_json() {
+        use cerberus_store::ItemRow;
+        let ws = workspace("e", &[]);
+        let mut meta = item(ws.id, "Named", Environment::Other);
+        meta.environment_name = Some(Zeroizing::new("qa".to_owned()));
+        let row = ItemRow {
+            id: meta.id,
+            kind: meta.kind,
+            expires_at: None,
+            created_at: t0(),
+            updated_at: t0(),
+            current_version: 1,
+            meta_ct: Vec::new(),
+        };
+        let json = encode_item_meta(&meta).unwrap();
+        let (back, _) = decode_item_meta(&row, &SecretBytes::new(json.to_vec())).unwrap();
+        assert_eq!(
+            back.environment_name.as_deref().map(String::as_str),
+            Some("qa")
+        );
     }
 
     #[test]

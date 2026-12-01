@@ -16,8 +16,8 @@ use sha2::Sha256;
 
 use crate::kdf::hkdf_sha256;
 use crate::{
-    KdfParams, Key32, RecoveryKey, SecretString, derive_passphrase_kek, derive_recovery_kek,
-    hmac_sha256, sha256,
+    KdfParams, Key32, RecoveryKey, SecretString, UsbKey, derive_passphrase_kek,
+    derive_recovery_kek, derive_usb_kek, hmac_sha256, sha256,
 };
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -140,6 +140,20 @@ fn recovery_kek_vector() {
         kek.expose_secret().to_vec(),
         unhex("5988247fc6bbc913f0ec94414dae9f89bc775e110e47339edc2ed65ae6926410")
     );
+}
+
+#[test]
+fn usb_key_kek_vector() {
+    // Computed with Python `hmac` (RFC 5869), key 00..1f, salt 0x33 * 32, info `cerberus/v1/usb-key-kek`.
+    // The same key and salt with the recovery label give 5988247f...; the labels differ, so do the KEKs.
+    let text = "CUK1-AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPWGDON";
+    let usb = UsbKey::parse(text).unwrap();
+    let kek = derive_usb_kek(&usb, &[0x33; 32]).unwrap();
+    assert_eq!(
+        kek.expose_secret().to_vec(),
+        unhex("5ecfd280f644f49cbd263443d6f2a7634fe33bab2df18e32933c24fd2893ffc4")
+    );
+    assert_eq!(usb.to_text().expose_secret(), text);
 }
 
 /// RFC 4231 section 4: (key, data, HMAC-SHA-256).

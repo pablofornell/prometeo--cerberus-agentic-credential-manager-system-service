@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-key-drives"
+description = "Enables the usb_key_drives command without any pre-configured scope."
+commands.allow = ["usb_key_drives"]
+
+[[permission]]
+identifier = "deny-usb-key-drives"
+description = "Denies the usb_key_drives command without any pre-configured scope."
+commands.deny = ["usb_key_drives"]

@@ -3,6 +3,9 @@ import { ipc, isIpcFailure } from "../../ipc/client";
 import { vaultStateStore } from "../../state/live";
 import { Button, Checkbox, Dialog, errorText, useToast } from "../../ui";
 import { useAgentsT } from "./format";
+import { buildAgentPrompt } from "./prompt";
+import { useConnectionFacts } from "./queries";
+import { useCopy } from "./useCopy";
 
 export interface TokenReveal {
   /** The token text. It lives only in the state of the screen that opened this dialog. */
@@ -25,6 +28,9 @@ export function TokenDialog({ reveal, onDone }: TokenDialogProps) {
   const s = useAgentsT();
   const toast = useToast();
   const [stored, setStored] = useState(false);
+  const connection = useConnectionFacts(reveal !== null);
+  const copyPrompt = useCopy(s("prompt.copied"), s("prompt.copyFailed"));
+  const facts = connection.facts;
 
   // The value must not outlive the vault session (ADR-0010).
   useEffect(
@@ -76,7 +82,13 @@ export function TokenDialog({ reveal, onDone }: TokenDialogProps) {
             <Button icon="copy" onClick={() => void copy()}>
               {s("token.copy")}
             </Button>
+            {facts && (
+              <Button icon="bot" onClick={() => void copyPrompt(buildAgentPrompt("claude-code", facts))}>
+                {s("prompt.dialog.copy")}
+              </Button>
+            )}
           </div>
+          {facts && <p className="small muted token-hint">{s("prompt.dialog.hint")}</p>}
           <Checkbox label={s("token.stored")} checked={stored} onChange={(e) => setStored(e.target.checked)} />
         </div>
       )}

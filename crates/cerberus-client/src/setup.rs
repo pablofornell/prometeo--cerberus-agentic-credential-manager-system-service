@@ -57,8 +57,15 @@ pub struct SetupCode {
     pub url: String,
     /// The one-time token.
     pub token: WireSecret,
-    /// `sha256/<base64>` of the key of the setup certificate.
+    /// `sha256/<base64>` of the key of the setup certificate; for a named vault, of the CA of the server.
     pub pin: String,
+    /// The named vault that the code is for (ADR-0036). `None`: the first vault of a server that has none.
+    pub vault: Option<String>,
+    /// With `vault`: the port of the throwaway setup listener of that vault. The server cannot set a new device up on its
+    /// main listener (off loopback that one asks every connection for a client certificate), so a vault that waits for its
+    /// first client has a listener of its own on this port, with a throwaway certificate whose key is `pin`. The client
+    /// connects to the host of `url` at this port.
+    pub setup_port: Option<u16>,
 }
 
 /// The JSON inside a setup code.
@@ -68,6 +75,10 @@ struct CodeBody {
     url: String,
     token: WireSecret,
     pin: String,
+    #[serde(default)]
+    vault: Option<String>,
+    #[serde(default)]
+    setup_port: Option<u16>,
 }
 
 impl SetupCode {
@@ -88,10 +99,19 @@ impl SetupCode {
         if parsed.token.expose().is_empty() {
             return Err(bad());
         }
+        if let Some(vault) = &parsed.vault {
+            cerberus_types::vault_name::check_named_vault(vault).map_err(|_| bad())?;
+        }
+        // A named vault is set up on a listener of its own, so the two fields go together.
+        if parsed.vault.is_some() != parsed.setup_port.is_some() || parsed.setup_port == Some(0) {
+            return Err(bad());
+        }
         Ok(Self {
             url: parsed.url,
             token: parsed.token,
             pin: parsed.pin,
+            vault: parsed.vault,
+            setup_port: parsed.setup_port,
         })
     }
 }
@@ -166,6 +186,9 @@ pub struct SetupBundle {
     pub client_key_pem: WireSecret,
     /// End of validity of the client certificate, RFC 3339.
     pub not_after: String,
+    /// The named vault this enrolment is for (ADR-0036). Absent for the default vault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
 }
 
 impl SetupBundle {
@@ -228,13 +251,25 @@ struct WireRequest<'a> {
     url: &'a str,
 }
 
+/// The pinned transport of a setup code: the throwaway certificate of the setup listener. For a named vault that
+/// listener is on its own port (`setup_port`), at the host of `url`.
+fn transport(code: &SetupCode) -> Result<PinnedHttps, ClientError> {
+    let mut url = parse_base_url(&code.url)?;
+    if let Some(port) = code.setup_port {
+        url.set_port(Some(port)).map_err(|()| {
+            ClientError::Config("the setup code URL has no port to change".to_owned())
+        })?;
+    }
+    PinnedHttps::for_setup(url.as_str(), &code.pin, CALL_TIMEOUT)
+}
+
 /// Asks the server in `code` for its state: `GET /v1/health` over the pinned setup channel.
 ///
 /// # Errors
 /// [`ClientError::Connect`], [`ClientError::PinMismatch`] (not the server of the code), [`ClientError::Tls`],
 /// [`ClientError::Api`] or [`ClientError::Decode`].
 pub async fn health(code: &SetupCode) -> Result<SetupHealth, ClientError> {
-    let http = PinnedHttps::for_setup(&code.url, &code.pin, CALL_TIMEOUT)?;
+    let http = transport(code)?;
     let response = http.send(Request::get("/v1/health")).await?;
     let status = response.status();
     let body = response.bytes_zeroizing(MAX_ANSWER_BYTES).await?;
@@ -258,7 +293,7 @@ pub async fn health(code: &SetupCode) -> Result<SetupHealth, ClientError> {
 /// worked, or a vault file exists), `validation_failed` (the fields are in the error details), `unavailable`,
 /// `internal`.
 pub async fn setup(code: &SetupCode, request: &SetupRequest) -> Result<SetupOutcome, ClientError> {
-    let http = PinnedHttps::for_setup(&code.url, &code.pin, CALL_TIMEOUT)?;
+    let http = transport(code)?;
     let room = REQUEST_ROOM
         + 6 * (code.token.expose().len()
             + request.owner_label.len()
@@ -322,7 +357,39 @@ mod tests {
         assert_eq!(code.url, "https://localhost:7373");
         assert_eq!(code.token.expose(), "secret-token");
         assert_eq!(code.pin, PIN);
+        assert_eq!(code.vault, None);
+        assert_eq!(code.setup_port, None);
         assert!(!format!("{code:?}").contains("secret-token"));
+    }
+
+    #[test]
+    fn a_code_may_name_a_vault_and_a_bad_name_is_refused() {
+        let named = code_text(&format!(
+            r#"{{"url":"https://localhost:7373","token":"t","pin":"{PIN}","vault":"work","setup_port":40123}}"#
+        ));
+        let parsed = SetupCode::parse(&named).unwrap();
+        assert_eq!(parsed.vault.as_deref(), Some("work"));
+        assert_eq!(parsed.setup_port, Some(40123));
+        // The vault and its setup port go together.
+        for lone in [
+            format!(
+                r#"{{"url":"https://localhost:7373","token":"t","pin":"{PIN}","vault":"work"}}"#
+            ),
+            format!(
+                r#"{{"url":"https://localhost:7373","token":"t","pin":"{PIN}","setup_port":40123}}"#
+            ),
+            format!(
+                r#"{{"url":"https://localhost:7373","token":"t","pin":"{PIN}","vault":"work","setup_port":0}}"#
+            ),
+        ] {
+            assert!(SetupCode::parse(&code_text(&lone)).is_err(), "{lone}");
+        }
+        for bad in ["default", "Work", "", "a/b"] {
+            let text = code_text(&format!(
+                r#"{{"url":"https://localhost:7373","token":"t","pin":"{PIN}","vault":"{bad}","setup_port":40123}}"#
+            ));
+            assert!(SetupCode::parse(&text).is_err(), "{bad}");
+        }
     }
 
     #[test]

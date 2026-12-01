@@ -89,7 +89,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 fn note_input(workspace: &str, text: &str) -> Value {
     json!({
         "workspace_id": workspace, "title": "Shop note", "description": "", "role_label": null,
-        "category": "Note", "tags": [], "environment": "dev", "target": null, "custom": {},
+        "category": "Note", "tags": [], "environment": "dev", "environment_name": null, "target": null, "custom": {},
         "expires_at": null, "max_uses": null, "payload": { "kind": "note", "text": text },
     })
 }

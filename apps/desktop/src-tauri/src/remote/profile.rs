@@ -14,8 +14,12 @@ use cerberus_admin::bundle::AdminBundle;
 use cerberus_admin::clients::EnrolmentId;
 use cerberus_admin::dto::{RemoteProfileView, ts};
 use cerberus_admin::error::{IpcError, IpcResult};
+use cerberus_admin::wire::VaultListView;
 use cerberus_client::{PinnedHttps, Trust};
+use cerberus_types::vault_name::{parse_vault_choice, vault_path_prefix};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use super::CALL_TIMEOUT;
 use crate::prefs::{AppPaths, RemoteProfile, write_private};
@@ -138,6 +142,7 @@ fn profile_of(bundle: &AdminBundle) -> IpcResult<RemoteProfile> {
         id: bundle.id.to_string(),
         label: bundle.label.clone(),
         url: bundle.url.clone(),
+        vault: bundle.vault.clone(),
         ca_pin: bundle.ca_pin.clone(),
         ca_sha256,
         operator_id: bundle.operator_id.to_string(),
@@ -249,8 +254,23 @@ pub fn transport_in(dir: &Path, profile: &RemoteProfile) -> IpcResult<PinnedHttp
         ca,
         pin: profile.ca_pin.clone(),
     };
-    PinnedHttps::with_client_cert(&profile.url, &trust, (cert, key), CALL_TIMEOUT)
+    PinnedHttps::with_client_cert(&base_url(profile)?, &trust, (cert, key), CALL_TIMEOUT)
         .map_err(|error| IpcError::new("invalid_bundle", &error.to_string()))
+}
+
+/// The base URL of a profile: the server URL, with `/vaults/<name>` behind it for a named vault
+/// (ADR-0036). The default vault keeps the plain URL.
+fn base_url(profile: &RemoteProfile) -> IpcResult<String> {
+    let vault = parse_vault_choice(profile.vault.as_deref())
+        .map_err(|error| IpcError::new("invalid_bundle", &error.to_string()))?;
+    Ok(match vault {
+        Some(name) => format!(
+            "{}{}",
+            profile.url.trim_end_matches('/'),
+            vault_path_prefix(&name)
+        ),
+        None => profile.url.clone(),
+    })
 }
 
 /// Removes the files of the profile `id` (only its own folder).
@@ -266,6 +286,43 @@ pub fn forget(paths: &AppPaths, id: &str) -> IpcResult<()> {
     }
 }
 
+/// One vault of a server, for the choice of the vault of a profile (ADR-0036).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RemoteVaultView {
+    /// The vault name; `default` for the default vault.
+    pub name: String,
+    /// True for the default vault.
+    pub is_default: bool,
+    /// `locked`, `unlocked` or `no_vault`.
+    pub state: String,
+    /// True when this device is enrolled in the vault; `null` when the server did not say.
+    pub enrolled: Option<bool>,
+}
+
+/// Result of `remote_vaults`: the vaults of the server of a profile, the default one first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RemoteVaultsView {
+    /// The vaults of the server.
+    pub vaults: Vec<RemoteVaultView>,
+}
+
+/// The IPC view of the vault list of a server.
+#[must_use]
+pub fn vaults_view(list: VaultListView) -> RemoteVaultsView {
+    RemoteVaultsView {
+        vaults: list
+            .vaults
+            .into_iter()
+            .map(|vault| RemoteVaultView {
+                name: vault.name,
+                is_default: vault.default,
+                state: vault.vault,
+                enrolled: vault.enrolled,
+            })
+            .collect(),
+    }
+}
+
 /// The IPC view of a profile.
 #[must_use]
 pub fn view(profile: &RemoteProfile, active: bool) -> RemoteProfileView {
@@ -273,6 +330,7 @@ pub fn view(profile: &RemoteProfile, active: bool) -> RemoteProfileView {
         id: profile.id.clone(),
         label: profile.label.clone(),
         url: profile.url.clone(),
+        vault: profile.vault.clone(),
         ca_pin: profile.ca_pin.clone(),
         ca_sha256: profile.ca_sha256.clone(),
         operator_id: profile.operator_id.clone(),
@@ -284,6 +342,33 @@ pub fn view(profile: &RemoteProfile, active: bool) -> RemoteProfileView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_vault_has_its_own_base_url_and_the_default_keeps_the_server_url() {
+        let mut profile = RemoteProfile {
+            id: EnrolmentId::generate().to_string(),
+            label: "laptop".to_owned(),
+            url: "https://vault.example.test:7373".to_owned(),
+            vault: None,
+            ca_pin: "sha256/AAAA".to_owned(),
+            ca_sha256: "00".repeat(32),
+            operator_id: "op".to_owned(),
+            not_after: Timestamp::UNIX_EPOCH,
+        };
+        assert_eq!(
+            base_url(&profile).expect("url"),
+            "https://vault.example.test:7373"
+        );
+        profile.vault = Some("work".to_owned());
+        assert_eq!(
+            base_url(&profile).expect("url"),
+            "https://vault.example.test:7373/vaults/work"
+        );
+        for bad in ["../x", "A", "a/b"] {
+            profile.vault = Some(bad.to_owned());
+            assert_eq!(base_url(&profile).expect_err(bad).code, "invalid_bundle");
+        }
+    }
 
     #[test]
     fn a_profile_folder_is_named_by_an_enrolment_id_only() {
@@ -309,6 +394,7 @@ mod tests {
             id: EnrolmentId::generate().to_string(),
             label: "laptop".to_owned(),
             url: "https://localhost:8443".to_owned(),
+            vault: None,
             ca_pin: "sha256/AAAA".to_owned(),
             ca_sha256: "00".repeat(32),
             operator_id: "op".to_owned(),

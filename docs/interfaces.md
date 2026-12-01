@@ -1253,6 +1253,39 @@ the session ends; `vault_lock` and `vault_panic` run unbound, bind again when th
 of a person, never a read) reset the session idle limit and count as operator activity (DEC-RM-26). A sweeper task (started by `start`) ends sessions at every vault state change and every 15 s. Core
 gained `VaultService::lock_epoch()` for the session binding.
 
+**Several vaults per server (ADR-0036).** `AppState` is the state of one vault; `AppState::for_vault(core, admin)` makes the
+state of another vault of the same server (shared: settings, shutdown signal, log throttle, the source limits of failed
+token checks and the registry). `AppState::vaults() -> &VaultRegistry`.
+
+```rust
+pub fn vault_router(state: &AppState, extra: Router) -> Router;       // /v1, extra (/mcp), /admin/v1 of ONE vault, no outer layers
+pub fn app(state: &AppState, extra: Router) -> Router;                 // vault_router + GET /v1/vaults + /vaults/{name}/{*rest} + GET /admin/v1/vaults, then the layers
+impl VaultRegistry {                                                    // cheap to clone; changes while the server runs
+    pub fn add_ready(&self, name: &str, state: AppState, extra: Router) -> Result<(), VaultsError>;
+    pub fn add_pending(&self, name: &str, router: Router) -> Result<(), VaultsError>; // serves /v1/health and /v1/setup of a vault not made yet
+    pub fn promote(&self, name: &str, state: AppState, extra: Router) -> Result<(), VaultsError>;
+    pub fn remove(&self, name: &str) -> bool; pub fn clear(&self); pub fn names(&self) -> Vec<String>;
+    pub fn state_of(&self, name: &str) -> Option<AppState>;
+}
+pub struct VaultListResponse { pub vaults: Vec<VaultListItem { name, default, vault: "locked"|"unlocked"|"no_vault", enrolled: Option<bool> }> }
+pub struct UnservedCaIssuer;                                           // CA row of an extra vault: no leaf, no file, never served
+```
+
+`GET /v1/vaults` (OpenAPI `listVaults`): bearer token valid in any vault. `GET /admin/v1/vaults` (`cerberus_admin::wire::VAULTS_PATH`,
+`VaultListView`): enrolled device certificate of any vault, no session, adds `enrolled`. Core: `cerberus_core::auth::SourceLimits`,
+`AuthTable::{share_source_limits, source_limits, credential_valid}`. Types: `cerberus_types::vault_name`
+(`DEFAULT_VAULT`, `is_vault_name`, `check_named_vault`, `parse_vault_choice`, `vault_path_prefix`). `AdminBundle.vault`,
+`SetupCode.vault`. `cerberus-client`: `ClientConfig` reads `CERBERUS_VAULT` (`Overrides::vault`), `config::with_vault`,
+`Request::at_server_root`, `Client::list_vaults`, `SetupCode::{vault, setup_port}`. `cerberusd`: `Config::{vaults_dir, vault_dir, for_vault}`,
+module `vaults` (`Vaults`, `discover`, `make_dir`, `move_to_removed`, `client::{create_with, list_with, remove_with, lock_with}`),
+`unlock::unlock_vault_with`, `admin::{enroll_in_with, list_in_with, revoke_in_with}`, `backup::run_all`, `status::check_vault`.
+The socket request has an optional `vault`; ops `vault_create`, `vault_list`, `vault_remove`, `lock`.
+Desktop IPC (not in the table of section 9, which `tests/contract.rs` fixes at 84 commands; they are in its list of added commands):
+`remote_vaults { profile } → RemoteVaultsView { vaults: [{ name, is_default, state, enrolled? }] }` (a staged import or a stored profile;
+`GET /admin/v1/vaults` at the server root with the device certificate, no session) and `remote_set_vault { profile, vault? } →
+RemoteProfileView` (`default` or none: the default vault; the device must be enrolled in the vault; the running profile cannot change).
+`RemoteProfile.vault` and the views carry `vault: Option<String>`.
+
 ---
 
 ## 6. `cerberus-mcp`
@@ -1453,6 +1486,13 @@ before any network call (DEC-RM-11). The list is `cerberus_admin::remote::REMOTE
 | `vault_create` | `{ owner_label, phrase, kdf: KdfParams, host_names } → CreatedVaultView { owner_id, recovery_key, ca_pin }` | main | — (NoVault only) | local |
 | `vault_unlock` | `{ operator_id, phrase } → SessionView` | main | — | session route |
 | `vault_unlock_recovery` | `{ recovery_key } → SessionView` | main | — | local |
+| `vault_unlock_usb` | `{ handle } → SessionView` (the key file of the drive that `usb_key_scan` named by `handle`; ADR-0035) | main | — | local |
+| `usb_key_list` | `() → UsbKeyListView { enabled, keys: Vec<UsbKeyView { id, label, created_at, last_unlock_at? }> }` (works while sealed) | main | — | local |
+| `usb_key_set_enabled` | `{ enabled } → UsbKeyListView` (off by default) | main | owner (phrase session; a USB session gets `phrase_required`, ADR-0035 point 6) | local |
+| `usb_key_scan` | `() → Vec<UsbKeyCandidate { handle, drive_label, key_label }>` (empty unless enabled, sealed and a USB key exists) | main | — | local |
+| `usb_key_drives` | `() → Vec<UsbDriveView { handle, label, has_key, verified_usb }>` (drives a key can be saved to) | main | owner (phrase session; a USB session gets `phrase_required`, ADR-0035 point 6) | local |
+| `usb_key_create` | `{ drive_handle, label } → UsbKeyView` (adds the slot, writes the key file; removes the slot again when the write fails) | main | owner (phrase session; a USB session gets `phrase_required`, ADR-0035 point 6) | local |
+| `usb_key_remove` | `{ slot_id } → ()` (deletes the slot, so the stick stops working) | main | owner (phrase session; a USB session gets `phrase_required`, ADR-0035 point 6) | local |
 | `vault_lock` | `() → ()` | main, approval | viewer | session |
 | `vault_panic` | `() → ()` | main, approval | viewer | session |
 | `kdf_benchmark` | `() → KdfTuning` | main | — | local |

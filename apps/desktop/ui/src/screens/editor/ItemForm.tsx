@@ -6,7 +6,7 @@ import { useScreenT } from "../../i18n";
 import { ipc, isIpcFailure } from "../../ipc/client";
 import { useSettings } from "../../ipc/queries";
 import { Button, cx, EnvBadge, errorText, Field, Icon, Input, KindIcon, Notice, Panel, Select, Textarea, useToast } from "../../ui";
-import { BUILTIN_CATEGORIES, ENVIRONMENTS, formatDateTime, isSessionKind, KIND_ORDER, kindLabel } from "../vault/kinds";
+import { BUILTIN_CATEGORIES, ENVIRONMENTS, formatDateTime, isSessionKind, KIND_ORDER, kindLabel, normalizeEnvName } from "../vault/kinds";
 import { invalidateItems, useAllItems } from "../vault/queries";
 import { handoffSelection } from "../vault/selection";
 import { WorkspaceDialog } from "../vault/WorkspaceDialog";
@@ -27,6 +27,10 @@ interface Props {
 const NEW_WORKSPACE = "__new__";
 
 const LOCAL_TEXT: Record<string, keyof typeof messages> = {
+  "envName.length": "f.environment.name.length",
+  "envName.chars": "f.environment.name.chars",
+  "envName.empty": "f.environment.name.empty",
+  "envName.reserved": "f.environment.name.reserved",
   title: "f.title.problem",
   workspace: "f.workspace.problem",
   key: "ssh.keyProblem",
@@ -72,6 +76,8 @@ export function ItemForm({ initial, itemId, workspaces }: Props) {
   const form = useRef<HTMLFormElement>(null);
   const kindId = useId();
   const envId = useId();
+  const envNameId = useId();
+  const [focusEnvName, setFocusEnvName] = useState(0);
   const categoriesId = useId();
   const editing = itemId !== null;
 
@@ -82,6 +88,11 @@ export function ItemForm({ initial, itemId, workspaces }: Props) {
     if (attempt === 0) return;
     form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [attempt]);
+
+  // Choosing "other" moves focus to the name, so the person can type it at once.
+  useEffect(() => {
+    if (focusEnvName > 0) form.current?.querySelector<HTMLElement>(`[id="${envNameId}"]`)?.focus();
+  }, [focusEnvName, envNameId]);
 
   const maxTtl = Number(settings.data?.values.session_ttl_max_seconds ?? 86_400);
   const session = isSessionKind(state.kind);
@@ -177,7 +188,7 @@ export function ItemForm({ initial, itemId, workspaces }: Props) {
       </>
     );
   })();
-  const ask = [`  app: "${workspace?.slug ?? "…"}",`, `  environment: "${state.environment}"`, ...(state.roleLabel.trim() ? [`  role: "${state.roleLabel.trim()}"`] : [])];
+  const ask = [`  app: "${workspace?.slug ?? "…"}",`, `  environment: "${state.environment === "other" && normalizeEnvName(state.environmentName) ? normalizeEnvName(state.environmentName) : state.environment}"`, ...(state.roleLabel.trim() ? [`  role: "${state.roleLabel.trim()}"`] : [])];
   if (state.roleLabel.trim()) ask[1] += ",";
 
   return (
@@ -257,14 +268,45 @@ export function ItemForm({ initial, itemId, workspaces }: Props) {
               <span className="label" id={`${envId}-l`}>
                 {tr("f.environment")}
               </span>
-              <div className="ed-envs" role="radiogroup" aria-labelledby={`${envId}-l`}>
-                {ENVIRONMENTS.map((env) => (
-                  <label key={env}>
-                    <input type="radio" name={envId} value={env} checked={state.environment === env} onChange={() => patch({ environment: env })} />
-                    {env === "prod" ? <EnvBadge env="prod" /> : env}
-                  </label>
-                ))}
+              <div className="ed-envs-row">
+                <div className="ed-envs" role="radiogroup" aria-labelledby={`${envId}-l`}>
+                  {ENVIRONMENTS.map((env) => (
+                    <label key={env}>
+                      <input
+                        type="radio"
+                        name={envId}
+                        value={env}
+                        checked={state.environment === env}
+                        onChange={() => {
+                          patch({ environment: env });
+                          if (env === "other") setFocusEnvName((n) => n + 1);
+                        }}
+                      />
+                      {env === "prod" ? <EnvBadge env="prod" /> : env}
+                    </label>
+                  ))}
+                </div>
+                {state.environment === "other" && (
+                  <Input
+                    id={envNameId}
+                    className="ed-env-name"
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder={tr("f.environment.name.placeholder")}
+                    aria-label={tr("f.environment.name")}
+                    aria-invalid={problems.environment_name ? true : undefined}
+                    aria-describedby={problems.environment_name ? `${envNameId}-problem` : undefined}
+                    value={state.environmentName}
+                    onChange={(e) => patch({ environmentName: e.target.value })}
+                  />
+                )}
               </div>
+              {state.environment === "other" && problems.environment_name && (
+                <span id={`${envNameId}-problem`} className="problem">
+                  <Icon name="alert" />
+                  {problems.environment_name}
+                </span>
+              )}
               {state.environment === "prod" && <Notice tone="warn" title={tr("f.environment.prod")} />}
             </div>
             <div className="full">

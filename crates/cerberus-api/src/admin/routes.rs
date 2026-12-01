@@ -20,7 +20,7 @@ use cerberus_admin::events::from_core;
 use cerberus_admin::remote::{ADMIN_PROTOCOL, Gate, REMOTE_COMMANDS, counts_as_activity, gate};
 use cerberus_admin::rpc::{self, VaultUnlockArgs};
 use cerberus_admin::wire::{
-    EVENTS_PATH, HELLO_PATH, HelloView, RPC_PREFIX, SESSION_PATH, SessionOpenedView,
+    EVENTS_PATH, HELLO_PATH, HelloView, RPC_PREFIX, SESSION_PATH, SessionOpenedView, VAULTS_PATH,
 };
 use cerberus_core::{
     AdminAudit, AdminEventKind, CoreError, CoreEvent, KeyCustody, OperatorContext, VaultService,
@@ -59,6 +59,32 @@ pub(crate) fn router(state: &AppState) -> Router {
             require_device,
         ))
         .with_state(state.clone())
+}
+
+/// `GET /admin/v1/vaults` (ADR-0036): on the top router only. It answers a device that is enrolled in any vault
+/// of the server, with the names and lock states of the vaults and the vaults this device is enrolled in. No
+/// session: nothing here is secret, and the desktop asks it before it has opened one.
+pub(crate) fn vaults_router(state: &AppState) -> Router {
+    Router::new()
+        .route(VAULTS_PATH, get(list_vaults))
+        .with_state(state.clone())
+}
+
+async fn list_vaults(State(state): State<AppState>, req: Request) -> Result<Response, AdminError> {
+    let id = request_id(&req);
+    let conn = req.extensions().get::<crate::layers::ConnInfo>().copied();
+    let cert = conn.and_then(|conn| conn.client_cert_sha256);
+    let Some(cert) = cert.filter(|cert| crate::vaults::device_known(&state, cert)) else {
+        if let Some(conn) = conn
+            && state.warn_due(conn.peer.ip(), state.core().clock().now().as_millisecond())
+        {
+            tracing::warn!(ip = %conn.peer.ip(), "admin call without an enrolled client certificate");
+        }
+        return Err(AdminError::new(id, IpcError::admin_cert_required()));
+    };
+    rpc::to_body(&crate::vaults::list_with(&state, Some(&cert)))
+        .map(json_answer)
+        .map_err(|error| AdminError::new(id, error))
 }
 
 fn admin_of(state: &AppState, id: RequestId) -> Result<Arc<AdminState>, AdminError> {

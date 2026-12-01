@@ -11,6 +11,7 @@ import { openSetupDialog } from "../../shell/setupFlow";
 import { Button, ConfirmDialog, errorText, Notice, Skeleton, StatusDot, useToast } from "../../ui";
 import { SectionHead, Setting, SettingGroup } from "./Setting";
 import { messages } from "./messages";
+import { serverName } from "../../remote/serverName";
 
 const formatDate = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -90,7 +91,7 @@ export function ServerSection({ status }: { status: VaultStatusView }) {
   const profileRow = (p: RemoteProfileView) => (
     <li key={p.id}>
       <span className="grow">
-        {p.label} <span className="small muted mono">{p.url}</span> <span className="small muted">{t("srv.profile.expires", { date: formatDate(p.not_after) })}</span>
+        {serverName(p.label, p.vault)} <span className="small muted mono">{p.url}</span> <span className="small muted">{t("srv.profile.expires", { date: formatDate(p.not_after) })}</span>
       </span>
       <Button size="sm" icon="plug" loading={busy === `use:${p.id}`} disabled={busy !== null} onClick={() => void activate(p.id)}>
         {remote ? t("srv.profile.use") : t("srv.profile.lockAndUse")}
@@ -128,12 +129,13 @@ export function ServerSection({ status }: { status: VaultStatusView }) {
         <>
           <Setting
             wide
-            label={t("srv.active.label", { label: remote.label })}
+            label={t("srv.active.label", { label: serverName(remote.label, remote.vault) })}
             description={t("srv.active.desc")}
           >
             <ProfileFacts
               label={remote.label}
               url={remote.url}
+              vault={remote.vault}
               operator={operators.data?.find((o) => o.id === remote.operator_id)?.label ?? remote.operator_id}
               notAfter={remote.not_after}
               {...(active ? { caPin: active.ca_pin, caSha256: active.ca_sha256 } : {})}
@@ -183,7 +185,7 @@ export function ServerSection({ status }: { status: VaultStatusView }) {
             open={confirmLock}
             onOpenChange={setConfirmLock}
             tone="danger"
-            title={t("srv.lock.confirm.title", { label: remote.label })}
+            title={t("srv.lock.confirm.title", { label: serverName(remote.label, remote.vault) })}
             description={t("srv.lock.confirm.body")}
             confirmLabel={t("srv.lock")}
             loading={busy === "lock"}

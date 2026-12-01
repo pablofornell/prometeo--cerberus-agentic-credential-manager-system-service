@@ -114,6 +114,7 @@ pub fn web_login(workspace: WorkspaceId, title: &str, env: Environment) -> ItemI
         category: "Web login".to_owned(),
         tags: vec!["shop".to_owned()],
         environment: env,
+        environment_name: None,
         target: Some("https://shop.example.test/login".to_owned()),
         custom: BTreeMap::new(),
         expires_at: None,

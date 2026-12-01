@@ -39,6 +39,7 @@ import { clockTime, feedTone, hourMinute, PERMISSION_ICON, PERMISSION_TEXT, requ
 import { messages } from "./messages";
 import { useChainReport, useDashboardData, useSeedFeed } from "./queries";
 import "./dashboard.css";
+import { serverName } from "../../remote/serverName";
 
 type M = ReturnType<typeof useScreenT<typeof messages>>;
 
@@ -148,7 +149,7 @@ function Band({ m, waiting, leases, agents, onConnect }: BandProps) {
     <section className="band" aria-labelledby="dash-band-h">
       <GateMark size={48} mode="open" />
       <div>
-        <h2 id="dash-band-h">{remote ? m("band.title.remote", { label: remote.label }) : m("band.title")}</h2>
+        <h2 id="dash-band-h">{remote ? m("band.title.remote", { label: serverName(remote.label, remote.vault) }) : m("band.title")}</h2>
         <div className="facts">
           {label && role && <span>{m("band.signedIn", { name: label, role })}</span>}
           <span>

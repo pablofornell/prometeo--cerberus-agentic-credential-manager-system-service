@@ -247,6 +247,66 @@ async fn only_one_recovery_slot_and_kind_must_match_the_kdf() {
 }
 
 #[tokio::test]
+async fn usb_key_slots_roundtrip_many_are_allowed_and_the_kind_must_match_the_kdf() {
+    let fx = Fixture::new().await;
+    let owner = fx.store.key_slots().await.unwrap().remove(0);
+    let mut first = owner.clone();
+    first.id = cerberus_types::KeySlotId::generate();
+    first.kind = cerberus_store::SlotKind::UsbKey;
+    first.label = "Blue stick".to_owned();
+    first.material.kdf = cerberus_crypto::SlotKdf::HkdfSha256Usb;
+    let mut second = first.clone();
+    second.id = cerberus_types::KeySlotId::generate();
+    second.label = "Red stick".to_owned();
+    let mut tx = fx.store.begin().await.unwrap();
+    tx.upsert_slot(&first).await.unwrap();
+    tx.upsert_slot(&second).await.unwrap();
+    tx.commit().await.unwrap();
+    let stored = fx.store.key_slots().await.unwrap();
+    let usb: Vec<_> = stored
+        .iter()
+        .filter(|row| row.kind == cerberus_store::SlotKind::UsbKey)
+        .collect();
+    assert_eq!(usb.len(), 2);
+    assert!(
+        usb.iter()
+            .all(|row| row.material.kdf == cerberus_crypto::SlotKdf::HkdfSha256Usb)
+    );
+    assert!(usb.iter().any(|row| **row == first));
+    // A USB slot below role owner breaks the schema rule.
+    let mut weak = first.clone();
+    weak.id = cerberus_types::KeySlotId::generate();
+    weak.role = cerberus_types::OperatorRole::Viewer;
+    let mut tx = fx.store.begin().await.unwrap();
+    assert!(tx.upsert_slot(&weak).await.is_err());
+    drop(tx);
+    // The kind and the KDF must agree, both ways.
+    let mut as_recovery = first.clone();
+    as_recovery.id = cerberus_types::KeySlotId::generate();
+    as_recovery.kind = cerberus_store::SlotKind::Recovery;
+    let mut tx = fx.store.begin().await.unwrap();
+    assert!(matches!(
+        tx.upsert_slot(&as_recovery).await,
+        Err(StoreError::Conflict)
+    ));
+    drop(tx);
+    let mut as_usb = owner;
+    as_usb.id = cerberus_types::KeySlotId::generate();
+    as_usb.kind = cerberus_store::SlotKind::UsbKey;
+    let mut tx = fx.store.begin().await.unwrap();
+    assert!(matches!(
+        tx.upsert_slot(&as_usb).await,
+        Err(StoreError::Conflict)
+    ));
+    drop(tx);
+    // Revoking deletes the row.
+    let mut tx = fx.store.begin().await.unwrap();
+    tx.delete_slot(first.id).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(fx.store.key_slots().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn auth_rows_load_while_locked_and_row_macs_catch_changes() {
     let fx = Fixture::new().await;
     let agent = fx.agent("m");

@@ -77,6 +77,7 @@ impl ItemSpec {
                 .map(|t| Zeroizing::new((*t).to_owned()))
                 .collect(),
             environment: self.environment,
+            environment_name: None,
             target: None,
             created_by: CreatedBy::Operator(cerberus_types::KeySlotId::generate()),
             max_uses: None,

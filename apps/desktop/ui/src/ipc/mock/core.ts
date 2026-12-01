@@ -79,7 +79,7 @@ const SETUP_PREFIX = "cerberus-setup:1:";
 const SETUP_URL = "https://vault.example.test:7373";
 
 /** What the mock server of a setup code is: the end of the code names the scenario (see `MOCK_SETUP_CODE`). */
-function setupServer(code: string, url: string | null): { url: string; scenario: string } {
+function setupServer(code: string, url: string | null): { url: string; scenario: string; vault: string | null } {
   const text = code.trim();
   if (!text.startsWith(SETUP_PREFIX) || text.length === SETUP_PREFIX.length) {
     throw mockError("validation_failed", "validation failed", { fields: [{ field: "code", problem: "is not a Cerberus setup code" }] });
@@ -88,7 +88,10 @@ function setupServer(code: string, url: string | null): { url: string; scenario:
   if (chosen && !/^https:\/\/[^/\s]+$/.test(chosen)) {
     throw mockError("validation_failed", "validation failed", { fields: [{ field: "url", problem: "must look like https://host:port" }] });
   }
-  return { url: chosen || SETUP_URL, scenario: text.slice(SETUP_PREFIX.length) };
+  const scenario = text.slice(SETUP_PREFIX.length);
+  // `vault-work`: the code of the named vault `work`; it waits like any other server.
+  const vault = scenario.startsWith("vault-") ? scenario.slice("vault-".length) : null;
+  return { url: chosen || SETUP_URL, scenario: vault ? "" : scenario, vault };
 }
 
 export function installMock(options: MockOptions = {}): MockController {
@@ -162,6 +165,17 @@ export function installMock(options: MockOptions = {}): MockController {
       c.staged = { ...MOCK_PROFILE, active: false };
       return c.staged;
     },
+    // One vault: the server of the sample profile has no other. A test that wants more answers `remote_vaults` itself.
+    remote_vaults: () => ({ vaults: [{ name: "default", is_default: true, state: "unlocked", enrolled: true }] }),
+    remote_set_vault: (args, c) => {
+      const { profile: id = "", vault = null } = (args as { profile?: string; vault?: string | null } | undefined) ?? {};
+      const found = c.staged && c.staged.id === id ? c.staged : c.profiles.find((p) => p.id === id);
+      if (!found) throw mockError("not_found", "no remote profile with this ID");
+      const next = { ...found, vault: vault === "default" ? null : vault };
+      if (c.staged && c.staged.id === id) c.staged = next;
+      else c.profiles = c.profiles.map((p) => (p.id === id ? next : p));
+      return next;
+    },
     remote_setup_check: async (args) => {
       const { code, url } = (args as { code?: string; url?: string | null } | undefined) ?? {};
       await new Promise((r) => setTimeout(r, 250));
@@ -169,7 +183,7 @@ export function installMock(options: MockOptions = {}): MockController {
       if (server.scenario === "down") throw mockError("remote_unreachable", "cannot reach the server");
       if (server.scenario === "wrong") throw mockError("setup_wrong_server", "this is not the server of the setup code");
       if (server.scenario === "exists") throw mockError("conflict", "this server already has a vault");
-      return { url: server.url, state: server.scenario === "locked" ? "locked_out" : "pending", version: "0.4.0" };
+      return { url: server.url, vault: server.vault, state: server.scenario === "locked" ? "locked_out" : "pending", version: "0.4.0" };
     },
     remote_setup: async (args, c) => {
       const a = (args as { code?: string; ownerLabel?: string; passphrase?: string; deviceLabel?: string | null; url?: string | null } | undefined) ?? {};
@@ -186,7 +200,7 @@ export function installMock(options: MockOptions = {}): MockController {
         throw mockError("validation_failed", "validation failed", { fields: [{ field: "passphrase", problem: "must have at least 12 characters" }] });
       }
       if ((a.ownerLabel ?? "").toLowerCase() === "fail") throw mockError("internal", "internal error");
-      const profile = { ...MOCK_PROFILE, id: "0196d7a0-1c2e-7c3a-9f00-00000000b001", label: a.deviceLabel || "desktop", url: server.url, active: false };
+      const profile = { ...MOCK_PROFILE, id: "0196d7a0-1c2e-7c3a-9f00-00000000b001", label: a.deviceLabel || "desktop", url: server.url, vault: server.vault, active: false };
       // Like the backend: the key and the profile are held from here on, and a profile that cannot be stored still answers.
       held = { profile, stored: false };
       if (server.scenario === "nostore") {

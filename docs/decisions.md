@@ -1938,3 +1938,32 @@ and the "T14" tag tells them apart. T03 was adding entries at the same time, so 
   `side_files_without_a_vault_file_get_their_own_message`; unit tests `peers_are_keyed_by_ipv4_address_or_ipv6_64`,
   `a_full_failure_table_still_tracks_new_addresses`; `tests/daemon.rs` `a_leaf_of_a_dead_ca_is_not_served`;
   `cerberus-api/tests/tls.rs` `a_leaf_of_another_ca_is_not_issued_by_this_ca_and_is_renewed`.
+
+- **DEC-SRV-4** — Server — More than one vault per server (ADR-0036). The default vault stays where it is (no migration);
+  extra vaults live in `<data_dir>/vaults/<name>/` (`vault.cerberus`, `admin-clients.json`, `setup-code`, `run/`, no `tls/`),
+  names `[a-z0-9][a-z0-9-]{0,31}`, `default` reserved. One listener and one TLS identity (the CA and leaf of the default vault);
+  an extra vault's `tls_ca` row (the schema needs one) is made by `UnservedCaIssuer` and never served. So the certificate of an
+  admin enrolment in an extra vault is signed by the default vault CA: `admin enroll --vault X` and the setup of X need the
+  default vault unlocked (`vault_locked` otherwise, checked before anything is made). Routing: `/vaults/{name}/...` through one
+  route that looks the name up per request in `VaultRegistry` and passes the request to the vault's router with the prefix cut
+  off (a vault is added, set up, promoted and removed with no restart); the inner router gets a fresh `Extensions` (the outer
+  capture would otherwise add two parameters to `Path<String>`: found by acceptance test A14). Unknown name: `404
+  route_not_found`. Tokens are checked only in the addressed vault. `GET /v1/vaults`: token valid in any vault (probe with no limit
+  taken, then the agent limit in the owner vault, or one failure in the default vault); `GET /admin/v1/vaults`: device enrolled in
+  any vault, adds `enrolled`. Shared protections: `cerberus_core::auth::SourceLimits` (bucket per IP, failure lockouts per IP and
+  global) is shared by every vault of a server through `AuthTable::share_source_limits`; the agent limit, the connection limit per
+  agent, the unlock back-off and the admin failure limit stay per vault. `ConnOwner` liveness asks the vault of the state and every
+  named vault (random ids). `cerberusd`: `vault create|list|remove`, `lock`, `--vault` on `unlock|status|setup-code|backup|admin`,
+  `backup` without `--vault` backs up every vault (one file each, same folder), the unlock socket takes an optional `vault`
+  (old clients are for the default vault), stop locks and closes every vault, `vault remove --yes` needs the vault locked and moves
+  the folder to `vaults-removed/` (never deletes). Setup of a named vault runs on a throwaway setup listener of its own (own port,
+  self-signed certificate, `GET /v1/health` and `POST /v1/setup` only), because the main listener asks every connection for a client
+  certificate off loopback (review finding: a new device has none); the code of `setup.rs` is generalised by `SetupTarget`, the setup
+  code has the optional, paired fields `vault` and `setup_port`, `pin` is the throwaway certificate's key, and the listener closes when
+  the vault is made, removed or the daemon stops. The unlock socket is bound before the vaults are loaded (one daemon per data
+  directory), named vaults are locked before the default one at stop (a running setup finishes first and its vault is locked and
+  closed), `vault remove` unregisters the vault before it checks the lock, and a named vault's backup file name carries the vault name. Clients: `CERBERUS_VAULT` / `--vault` build `<url>/vaults/<name>`; `AdminBundle.vault`; `RemoteProfile.vault` (serde default).
+  Not done on purpose: an enrolment that spans several vaults (one bundle is one vault), a CA per vault, a rename of a vault, the
+  setup-token limit shared across waiting vaults (the token has 256 bits). Tests: `cerberus-api/tests/vaults.rs`,
+  `cerberusd/tests/vaults.rs`, `tests/acceptance` A14, `cerberus-client` config tests, `cerberus-admin` bundle test.
+

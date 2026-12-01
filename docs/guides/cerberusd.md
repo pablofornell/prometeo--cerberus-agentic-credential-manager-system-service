@@ -9,6 +9,7 @@ API, the desktop app can work with the server vault live, approvals included (se
 ## What it can and cannot do
 
 - It serves the Agent API over HTTPS (TLS 1.3 only) and the MCP endpoint at `/mcp`.
+- It can host more than one vault: the default vault at `/v1`, and named vaults under `/vaults/<name>` (section 8, ADR-0036).
 - The admin API is **on by default** (DEC-SRV-3): it serves `/admin/v1` for desktops that you enrolled on the server
   (section 6). Every admin route needs the client certificate of an enrolled desktop, so with none enrolled nothing
   is reachable. Set `[admin] enabled = false` for a server with no admin surface at all (ADR-0002).
@@ -264,13 +265,79 @@ systemctl enable --now cerberusd-backup.timer
 Deploy pipelines must call `cerberusd backup`, or copy only the finished files in `backups/`, and never the
 `vault.cerberus*` files. Details: [Back up the headless daemon](backup-and-restore.md#back-up-the-headless-daemon).
 
+## 8. More than one vault on one server (ADR-0036)
+
+One daemon can host several vaults. The vault you already have is the **default vault**: it stays where it is, with its
+tokens, URLs and desktop profiles, and nothing changes for it. Every extra vault is a **named vault** with its own keys,
+passphrases, agents, grants, audit log and lock state. The server has one TLS identity (the CA of the default vault), so
+agents and desktops pin the same CA whatever vault they use.
+
+| | Default vault | Named vault `work` |
+|---|---|---|
+| Files | `/var/lib/cerberus/vault.cerberus` | `/var/lib/cerberus/vaults/work/vault.cerberus` (+ `admin-clients.json`, `setup-code`, `run/`) |
+| Agent API | `https://host:7373/v1/...` | `https://host:7373/vaults/work/v1/...` |
+| MCP | `/mcp` | `/vaults/work/mcp` |
+| Admin API | `/admin/v1/...` | `/vaults/work/admin/v1/...` |
+
+**Add a vault.** The default vault must exist and be unlocked while a client sets the new vault up (its CA signs the
+certificate of the client):
+
+```
+sudo -u cerberus cerberusd --config /etc/cerberus/cerberusd.toml vault create work
+```
+
+The daemon needs no restart. The command prints a **setup code** (a secret until the vault exists; also
+`cerberusd setup-code --vault work`). Paste it into the desktop app (Settings, set up a server); the first client
+creates the vault, as in section 2 option A, and gets the recovery key and an admin bundle for `work`. With no daemon
+running, `vault create` only makes the folder: start the daemon, unlock the default vault, then run `setup-code --vault work`.
+A name is 1 to 32 characters of `a-z`, `0-9` and `-`; `default` is reserved.
+
+While the vault waits, the daemon runs a **setup listener** for it, as for the first vault of a server (section 2): a port
+that the system picks, on the `bind` addresses, with a throwaway certificate that the setup code pins. The port is in the code.
+It exists because off loopback the main port asks every connection for a client certificate, which a new device does not have.
+So **open that port in the firewall while the setup runs** (the log line `named vault has no vault file yet` shows it). The
+listener closes when the vault is made, removed, or the daemon stops. If the daemon restarts, the old code is dead: run
+`cerberusd setup-code --vault work` again.
+
+**Work with one vault.** Every command takes `--vault <name>` and is for the default vault without it:
+
+```
+cerberusd unlock --vault work
+cerberusd lock --vault work
+cerberusd status --vault work
+cerberusd admin enroll --vault work --label laptop --url https://host:7373 --out work.bundle
+cerberusd admin list --vault work
+cerberusd admin revoke --vault work <id>
+cerberusd vault list
+```
+
+`admin enroll --vault work` asks for the owner passphrase **of that vault**, and needs both `work` and the default vault
+unlocked. The bundle holds the vault name, so the desktop connects to the right vault. A named vault starts sealed
+after each restart, like the default one: unlock each one you want to serve.
+
+**Agents.** Give an agent of `work` the URL `https://host:7373/vaults/work` (the `cerberus` CLI and the MCP shim build it
+from `CERBERUS_URL=https://host:7373` and `CERBERUS_VAULT=work`, or `--vault work`). The token of one vault is `401` in the
+other. `GET /v1/vaults` lists the names and lock states of the server for a token of any vault.
+
+**Back up.** `cerberusd backup --out <folder> --keep N` backs up **every** vault into the folder (one file per vault, `cerberus-<id>-<name>-<time>` for a named vault; the
+timer of section 7 needs no change). `--vault work` backs up one. See the
+[backup guide](backup-and-restore.md#back-up-the-headless-daemon).
+
+**Remove a vault.** `cerberusd lock --vault work`, then `cerberusd vault remove work --yes`. The vault goes out of service and
+its folder is **moved** to `/var/lib/cerberus/vaults-removed/work-<time>/`; nothing is deleted. Delete that folder yourself
+when you are sure. Move it back and restart to put the vault back.
+
+**Limits that all vaults share.** Failed token checks by source IP are counted for the whole server, so many vaults give no
+more guesses. The default vault being locked does not stop agents of an unlocked named vault; it only stops new enrolments and
+new named vaults.
+
 ## Config reference
 
 File: `/etc/cerberus/cerberusd.toml`. Environment variables win over the file.
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `data_dir` | `CERBERUSD_DATA_DIR` | `$XDG_DATA_HOME/cerberusd` | Absolute path. Holds `vault.cerberus`, `tls/`, the socket and, while the daemon waits for its first client, `setup-code` |
+| `data_dir` | `CERBERUSD_DATA_DIR` | `$XDG_DATA_HOME/cerberusd` | Absolute path. Holds `vault.cerberus`, `tls/`, the socket, the folders of the named vaults (`vaults/`, section 8) and, while the daemon waits for its first client, `setup-code` |
 | `bind` | `CERBERUSD_BIND` | `127.0.0.1`, `::1` | IP addresses to listen on |
 | `port` | `CERBERUSD_PORT` | `7373` | TCP port, 1 to 65535 |
 | `host_names` | `CERBERUSD_HOST_NAMES` | none | Extra names for the TLS certificate and the allowed `Host` header |

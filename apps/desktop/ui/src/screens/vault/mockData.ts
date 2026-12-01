@@ -12,6 +12,7 @@ import type {
 } from "../../bindings";
 import { mockError, type MockHandlers } from "../../ipc/mock/core";
 import { filterItems, fixtureItems, fixtureWorkspaces } from "../../ipc/mock/fixtures";
+import { envNameProblem, normalizeEnvName } from "./kinds";
 
 interface StoredItem {
   summary: Item;
@@ -80,10 +81,19 @@ function payloadFor(kind: ItemKind): Payload {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+const ENV_NAME_PROBLEMS = {
+  length: "must be 1..32 characters",
+  chars: "may only contain letters, digits, - _ and spaces",
+  empty: "must contain a letter or digit",
+  reserved: "is already one of dev, staging, prod or other: choose that one",
+};
+
 /** Problems like the real validator: path names, plain text, no value. */
 function validate(input: ItemInput): { field: string; problem: string }[] {
   const problems: { field: string; problem: string }[] = [];
   if (input.title.trim() === "") problems.push({ field: "title", problem: "must be 1..200 characters" });
+  const envName = envNameProblem(normalizeEnvName(input.environment_name ?? ""));
+  if (input.environment === "other" && envName) problems.push({ field: "environment_name", problem: ENV_NAME_PROBLEMS[envName] });
   if (input.target && input.target.length > 512) problems.push({ field: "target", problem: "must be 1..512 characters" });
   const p = input.payload;
   if (p.kind === "web_login" && p.url && !/^https?:\/\//.test(p.url)) problems.push({ field: "payload.url", problem: "must be an http or https URL" });
@@ -168,6 +178,7 @@ export function createVaultMock(options: VaultMockOptions = {}): VaultMock {
       category: input.category,
       tags: input.tags,
       environment: input.environment,
+      environment_name: input.environment === "other" ? normalizeEnvName(input.environment_name ?? "") || null : null,
       workspace: ws?.slug ?? "unknown",
       target: input.target ?? null,
       created_by: previous?.created_by ?? "operator:op-ana",

@@ -1,6 +1,6 @@
 /* Settings. Ported from docs/ux/prototypes/11-settings.html. Only tokens and app.css classes.
    Scrolling content stays cheap to paint: no blur, no backdrop-filter, no fixed backgrounds, no animated shadows. */
-.settings { display: grid; grid-template-columns: 240px minmax(0, 1040px); gap: var(--s-8); align-items: start; }
+.settings { display: grid; grid-template-columns: 240px minmax(0, 1040px); gap: var(--s-8); align-items: start; justify-content: center; }
 
 /* Section index: icon and name per entry. The current section has a faint fill and a short ink rule on its leading edge. */
 .settings .subnav { position: sticky; top: calc(var(--topbar-h) + var(--s-6)); display: grid; gap: var(--s-0_5); align-content: start; padding-top: var(--s-1); }

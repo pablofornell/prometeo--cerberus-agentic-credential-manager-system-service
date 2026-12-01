@@ -13,8 +13,9 @@ Events written while the vault is locked wait in `audit_pending` and join the ch
 |---|---|---|
 | `vault.create` | `vault` | A new vault was created. |
 | `vault.unlock` | `vault` | The vault was unlocked with an operator passphrase. |
-| `vault.unlock_failed` | `vault` | An unlock attempt failed (wrong passphrase or recovery key). |
+| `vault.unlock_failed` | `vault` | An unlock attempt failed (wrong passphrase, recovery key or USB key). |
 | `vault.unlock_recovery` | `vault` | The vault was unlocked with the recovery key. |
+| `vault.unlock_usb` | `vault` | The vault was unlocked with a USB access key. |
 | `vault.lock` | `vault` | The vault was locked. details.reason says why. |
 | `vault.panic` | `vault` | Panic: keys dropped and all leases revoked at once. |
 | `vault.header_mismatch` | `vault` | The header MAC check failed at unlock. |
@@ -23,6 +24,8 @@ Events written while the vault is locked wait in `audit_pending` and join the ch
 | `operator.role_change` | `operator` | An operator role was changed. |
 | `operator.phrase_change` | `operator` | An operator passphrase was changed. |
 | `recovery.rotate` | `vault` | The recovery key was replaced. |
+| `usb_key.create` | `usb_key` | A USB access key was made (a key slot added). The key file is written by the app. |
+| `usb_key.remove` | `usb_key` | A USB access key was removed (its key slot deleted), so the stick no longer opens the vault. |
 | `workspace.create` | `workspace` | A workspace was created. |
 | `workspace.update` | `workspace` | A workspace was changed. |
 | `workspace.delete` | `workspace` | A workspace was deleted. |

@@ -9,7 +9,7 @@ mod limits;
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use cerberus_crypto::{ct_eq, parse_token, token_hash};
 use cerberus_store::{AgentKeyRow, AgentRow, AgentStatus, RowMacs};
@@ -238,6 +238,25 @@ impl AgentAuth {
     }
 }
 
+/// The limits of failed checks by source IP: the token bucket per source and the failure lockouts
+/// (ADR-0030). [`AuthTable::share_source_limits`] lets several tables use one value.
+#[derive(Debug)]
+pub struct SourceLimits {
+    ip_rate: KeyedBuckets<IpAddr>,
+    failures: FailureTracker,
+}
+
+impl SourceLimits {
+    /// Empty limits.
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            ip_rate: KeyedBuckets::new(),
+            failures: FailureTracker::new(),
+        })
+    }
+}
+
 /// In-memory copy of agent status and key hashes (plain columns).
 ///
 /// Updated in the same call as the DB write. Rebuilt at unlock with row-MAC checks (ADR-0033);
@@ -246,9 +265,10 @@ impl AgentAuth {
 pub struct AuthTable {
     agents: RwLock<HashMap<AgentId, AgentAuth>>,
     limits: AuthLimits,
-    ip_rate: KeyedBuckets<IpAddr>,
+    /// The limits of the source IPs. A host that serves several vaults gives all of them one
+    /// [`SourceLimits`], so the vaults do not add up the budget of a source.
+    source: RwLock<Arc<SourceLimits>>,
     agent_rate: KeyedBuckets<AgentId>,
-    failures: FailureTracker,
     /// Serializes agent and key changes (read, DB write, table update), so a stale row of one
     /// change can never undo another (DEC-FIX5-2).
     writes: tokio::sync::Mutex<()>,
@@ -261,11 +281,33 @@ impl AuthTable {
         Self {
             agents: RwLock::new(HashMap::new()),
             limits,
-            ip_rate: KeyedBuckets::new(),
+            source: RwLock::new(SourceLimits::new()),
             agent_rate: KeyedBuckets::new(),
-            failures: FailureTracker::new(),
             writes: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Uses `source` for the limits of the source IPs (the bucket per IP, the failure lockouts) in
+    /// place of the own ones. Vaults that one server hosts call this with the same value, so a
+    /// source has one budget of failed checks for the whole server, not one per vault. The state
+    /// of the own limits is dropped.
+    pub fn share_source_limits(&self, source: &Arc<SourceLimits>) {
+        *self.source.write().unwrap_or_else(PoisonError::into_inner) = Arc::clone(source);
+    }
+
+    /// The source limits in use (own, or shared with [`Self::share_source_limits`]).
+    #[must_use]
+    pub fn source_limits(&self) -> Arc<SourceLimits> {
+        Arc::clone(&self.source.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// True when `input` carries a good credential for this table, with no limit taken and no
+    /// failure counted (the source and agent limits are not touched). For a host that must find
+    /// out which of several vaults a token belongs to; the check that counts is
+    /// [`Self::check_refusal`].
+    #[must_use]
+    pub fn credential_valid(&self, input: &TokenCheckInput<'_>, now: Timestamp) -> bool {
+        self.verify(input, now, &mut |a, b| ct_eq(a, b)).is_ok()
     }
 
     /// Holds off other agent and key changes until the guard drops. `crate::agents` takes it for
@@ -435,12 +477,13 @@ impl AuthTable {
     /// The answer to a failed check from `ip`: a lockout or the source bucket refuses it,
     /// else it is counted and keeps its reason.
     fn failed(&self, ip: IpAddr, now_ms: i64, failure: AuthFailure) -> AuthFailure {
-        if let Some(retry_after_seconds) = self.failures.locked_for(ip, now_ms) {
+        let source = self.source_limits();
+        if let Some(retry_after_seconds) = source.failures.locked_for(ip, now_ms) {
             return AuthFailure::LockedOut {
                 retry_after_seconds,
             };
         }
-        if let Err(retry_after_seconds) = self.ip_rate.take_bounded(
+        if let Err(retry_after_seconds) = source.ip_rate.take_bounded(
             ip,
             Some(overflow_key()),
             now_ms,
@@ -451,7 +494,7 @@ impl AuthTable {
                 retry_after_seconds,
             };
         }
-        self.failures.record(ip, now_ms, &self.limits);
+        source.failures.record(ip, now_ms, &self.limits);
         failure
     }
 

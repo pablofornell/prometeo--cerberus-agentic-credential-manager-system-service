@@ -73,7 +73,7 @@ fn bindings_file_is_up_to_date() {
 #[test]
 fn every_documented_command_exists_and_nothing_is_undocumented_but_the_added_ones() {
     let documented = documented_commands();
-    assert_eq!(documented.len(), 77, "interfaces.md lists 77 commands");
+    assert_eq!(documented.len(), 84, "interfaces.md lists 84 commands");
     let ours: BTreeSet<String> = ALL_COMMANDS.iter().map(|s| (*s).to_owned()).collect();
     let missing: Vec<_> = documented.difference(&ours).collect();
     assert!(missing.is_empty(), "missing commands: {missing:?}");
@@ -83,6 +83,8 @@ fn every_documented_command_exists_and_nothing_is_undocumented_but_the_added_one
         [
             "clipboard_copy_once",
             "file_pick_open",
+            "remote_set_vault",
+            "remote_vaults",
             "rustdesk_connect",
             "rustdesk_status",
             "vault_recover_stranded"
@@ -219,7 +221,7 @@ fn remote_arm_matches_the_allowlist() {
     assert!(plain.is_subset(&all), "{plain:?}");
     assert_eq!(
         plain.len() + forwarded.len() + both.len(),
-        77,
+        86,
         "every `ipc!` command is counted"
     );
 }

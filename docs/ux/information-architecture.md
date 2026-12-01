@@ -44,7 +44,7 @@ with IDs and metadata only.
 | # | Screen | Loads | Actions | Listens to |
 |---|---|---|---|---|
 | 1 | Create vault | `vault_status` | `passphrase_strength`, `passphrase_generate`, `kdf_benchmark`, `vault_create`, `backup_restore` (from empty unlock) | — |
-| 2 | Unlock | `vault_status`, `vault_list_operators` | `vault_unlock`, `vault_unlock_recovery`, `backup_restore` | `vault-state-changed`, `header-mismatch` |
+| 2 | Unlock | `vault_status`, `vault_list_operators`, `usb_key_list`, `usb_key_scan` | `vault_unlock`, `vault_unlock_recovery`, `vault_unlock_usb`, `backup_restore` | `vault-state-changed`, `header-mismatch` |
 | 3 | Dashboard | `vault_status`, `request_list_pending`, `lease_list`, `item_list` (expiring), `audit_verify`, `network_status`, `settings_get` | `vault_lock`, `vault_panic`, `agent_set_status` (from mass-read alert) | `agent-activity`, `access-request-created`, `access-request-resolved`, `lease-changed`, `autolock-tick`, `mass-read-alert`, `integrity-alert` |
 | 4 | Vault browser | `workspace_list`, `item_list { filter }`, `item_get`, `item_versions` | `item_reveal`, `clipboard_copy_secret`, `item_totp_preview`, `item_delete`, `item_restore_version`, `workspace_put`, `workspace_delete`, `csv_import` | `lease-changed` (exposed-to) |
 | 5 | Item editor | `item_get`, `workspace_list`, `settings_get` | `item_create`, `item_update`, `password_generate`, `ssh_key_generate`, `ssh_key_import`, `item_totp_preview` | — |
@@ -53,7 +53,7 @@ with IDs and metadata only.
 | 8 | Approval (window) | `request_list_pending`, `vault_status` | `request_approve { id, option }`, `request_deny { id }` | `access-request-created`, `access-request-resolved`, `vault-state-changed` |
 | 9 | Leases and sessions | `lease_list`, `item_list { kind: session_token / browser_session }` | `lease_revoke`, `lease_revoke_all`, `vault_panic`, `item_delete` | `lease-changed` |
 | 10 | Audit | `audit_query`, `audit_verify` | `audit_export` | `integrity-alert` |
-| 11 | Settings | `settings_get`, `network_status`, `vault_list_operators` | `settings_set`, `phrase_change`, `recovery_rotate`, `operator_add`, `operator_remove`, `operator_set_role`, `kdf_benchmark`, `network_set_bind`, `tls_export_ca`, `tls_load_custom`, `backup_create`, `backup_restore`, `csv_export` | — |
+| 11 | Settings | `settings_get`, `network_status`, `vault_list_operators`, `usb_key_list`, `usb_key_drives` | `settings_set`, `phrase_change`, `recovery_rotate`, `usb_key_set_enabled`, `usb_key_create`, `usb_key_remove`, `operator_add`, `operator_remove`, `operator_set_role`, `kdf_benchmark`, `network_set_bind`, `tls_export_ca`, `tls_load_custom`, `backup_create`, `backup_restore`, `csv_export` | — |
 | all | Shell | `vault_status` | `vault_lock`, `vault_panic`, `ui_activity` | `vault-state-changed`, `autolock-tick` |
 
 Gaps found for T15 (logged as DEC-036): the recovery key and a new agent token need a clipboard copy with the

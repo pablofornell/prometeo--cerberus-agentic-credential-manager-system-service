@@ -11,3 +11,4 @@ mod lifecycle;
 mod operators;
 mod regressions;
 mod status;
+mod usb_key;

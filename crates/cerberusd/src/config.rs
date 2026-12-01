@@ -105,7 +105,38 @@ impl Config {
         (self.max_unlocked_seconds > 0)
             .then(|| Duration::from_secs(u64::from(self.max_unlocked_seconds)))
     }
+
+    /// The folder of the named vaults: `<data_dir>/vaults` (ADR-0036).
+    #[must_use]
+    pub fn vaults_dir(&self) -> PathBuf {
+        self.data_dir.join(VAULTS_DIR)
+    }
+
+    /// The folder of one named vault: `<data_dir>/vaults/<name>`. It holds `vault.cerberus`, `admin-clients.json`,
+    /// `setup-code` and `run/` of that vault. The name must have been checked.
+    #[must_use]
+    pub fn vault_dir(&self, name: &str) -> PathBuf {
+        self.vaults_dir().join(name)
+    }
+
+    /// The settings for one vault: `None` is the default vault (these settings as they are), `Some(name)` the
+    /// same settings with the data directory of that named vault. The commands that work on one vault (`backup`,
+    /// `setup-code`, the registry file) take their paths from `data_dir`, so they run on a named vault with
+    /// this value and need no second code path.
+    #[must_use]
+    pub fn for_vault(&self, name: Option<&str>) -> Self {
+        let mut config = self.clone();
+        if let Some(name) = name {
+            config.data_dir = self.vault_dir(name);
+        }
+        config
+    }
 }
+
+/// The folder under the data directory that holds the named vaults.
+pub const VAULTS_DIR: &str = "vaults";
+/// The folder under the data directory that `cerberusd vault remove` moves a vault into. It is never read back.
+pub const REMOVED_DIR: &str = "vaults-removed";
 
 /// Why the settings are not usable.
 #[derive(Debug, thiserror::Error)]

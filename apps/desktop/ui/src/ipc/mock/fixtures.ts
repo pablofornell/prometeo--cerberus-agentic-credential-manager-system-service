@@ -94,7 +94,7 @@ const SEEDS: Seed[] = [
   ["it-deploy", "build-01 deploy key", "ssh_key", "build-infra", "staging", "deploy bot", "build-01:22", "SSH", ["deploy", "ci"], { custom: { machine: "build-01", host: "build-01.internal", port: "22", user: "deploy" } }],
   ["it-cloud", "Sandbox cloud keys", "cloud", "build-infra", "dev", null, "sandbox account", "Cloud", ["ci"]],
   ["it-ca", "Internal CA certificate", "certificate", "build-infra", "other", null, "ca.internal", "Certificate", []],
-  ["it-runbook", "Release runbook", "note", "build-infra", "other", null, null, "Other", []],
+  ["it-runbook", "Release runbook", "note", "build-infra", "other", null, null, "Other", [], { environment_name: "preprod" }],
   ["it-laptop", "Build laptop (RustDesk)", "rustdesk", "build-infra", "other", null, null, "Remote desktop", [], { custom: { rustdesk_id: "123456789", id_server: "rd.example.test", relay_server: "rd.example.test:21117", server_key: "FAKE+KEY/FAKE=" } }],
 ];
 
@@ -112,6 +112,7 @@ export function fixtureItems(nowMs = Date.now()): ItemSummaryView_Serialize[] {
       category,
       tags,
       environment,
+      environment_name: null,
       workspace,
       target,
       created_by: "operator:op-ana",
@@ -247,10 +248,10 @@ export const MOCK_REMOTE_COMMANDS = [
 ] as const;
 
 /** Commands that run on the desktop in both modes. */
-export const MOCK_DESKTOP_COMMANDS = ["remote_status", "remote_import_bundle", "remote_setup_check", "remote_setup", "remote_setup_save", "remote_setup_copy_key", "remote_setup_finish", "remote_discard_import", "remote_activate", "remote_disconnect", "remote_forget", "file_pick_open"] as const;
+export const MOCK_DESKTOP_COMMANDS = ["remote_status", "remote_import_bundle", "remote_vaults", "remote_set_vault", "remote_setup_check", "remote_setup", "remote_setup_save", "remote_setup_copy_key", "remote_setup_finish", "remote_discard_import", "remote_activate", "remote_disconnect", "remote_forget", "file_pick_open"] as const;
 
 /** The setup code of a sample server that waits for its first client. The mock reads the end of a code as a scenario:
- *  `locked`, `down`, `wrong` and `exists` fail the check; `badtoken`, `busy` and `lost` fail the setup, `toomany` fails it once with a wait of two seconds, and `nostore` makes it answer with the key but without a stored profile. Any other text
+ *  `vault-<name>` is a code for the named vault `<name>` of a server that already runs (ADR-0036). `locked`, `down`, `wrong` and `exists` fail the check; `badtoken`, `busy` and `lost` fail the setup, `toomany` fails it once with a wait of two seconds, and `nostore` makes it answer with the key but without a stored profile. Any other text
  *  that starts with the prefix is a server that waits. */
 export const MOCK_SETUP_CODE = "cerberus-setup:1:ZGVtbw";
 
@@ -262,6 +263,7 @@ export const MOCK_PROFILE: RemoteProfileView = {
   id: "0196d7a0-1c2e-7c3a-9f00-00000000a001",
   label: "build-server",
   url: "https://vault.example.test:8443",
+  vault: null,
   ca_pin: "sha256/REMOTEPINDEMOREMOTEPINDEMOREMOTEPIN000000=",
   ca_sha256: "9f1c2e7d4b8a0c3e5f6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f7089a1b",
   operator_id: "op-ana",
@@ -283,6 +285,7 @@ export const remoteStatusOf = (profile: RemoteProfileView, extra: Partial<Remote
   profile_id: profile.id,
   label: profile.label,
   url: profile.url,
+  vault: profile.vault ?? null,
   operator_id: profile.operator_id,
   not_after: profile.not_after,
   server_state: "unlocked",

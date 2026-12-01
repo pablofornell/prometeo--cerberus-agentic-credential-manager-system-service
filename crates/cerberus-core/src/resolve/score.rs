@@ -60,13 +60,31 @@ fn word_list(text: &str) -> Vec<String> {
 }
 
 /// The environment named by `text`, with the synonyms of ADR-0020 point 3.
-fn parse_environment(text: &str) -> Option<Environment> {
+pub(crate) fn parse_environment(text: &str) -> Option<Environment> {
     match canon(text).as_str() {
         "prod" | "production" => Some(Environment::Prod),
         "staging" | "stage" | "stg" => Some(Environment::Staging),
         "dev" | "development" | "local" => Some(Environment::Dev),
         "other" => Some(Environment::Other),
         _ => None,
+    }
+}
+
+/// Step 3: true when the item is in the environment the agent asked for. `wanted` is `None` when
+/// the agent named none, `Some(Some(env))` for a known environment (an exact match), and
+/// `Some(None)` for another name, which matches an `other` item with that name (`wanted_name` is
+/// its canonical form, so `QA` and `qa` are the same).
+fn env_matches(meta: &ItemMeta, wanted: Option<Option<Environment>>, wanted_name: &str) -> bool {
+    match wanted {
+        None => true,
+        Some(Some(env)) => env == meta.environment,
+        Some(None) => {
+            meta.environment == Environment::Other
+                && meta
+                    .environment_name
+                    .as_ref()
+                    .is_some_and(|name| !wanted_name.is_empty() && canon(name) == wanted_name)
+        }
     }
 }
 
@@ -220,13 +238,15 @@ pub fn resolve(
     if matched.is_empty() {
         return ResolveOutcome::NoMatch(hints(false, &matched));
     }
+    // `Some(None)` is a name that is not dev, staging, prod or other: only an `other` item with
+    // that name can match it.
     let wanted_env = req.environment.as_deref().map(parse_environment);
+    let wanted_name = req.environment.as_deref().map(canon).unwrap_or_default();
     let hint_words = req.hint.as_deref().map(word_list).unwrap_or_default();
     // (item, total score, score without hint points).
     let mut scored: Vec<(&ItemMeta, u32, u32)> = Vec::new();
     for (meta, base) in by_app {
-        // `Some(None)` is an environment name nobody knows: it matches nothing.
-        if wanted_env.is_some_and(|e| e != Some(meta.environment)) {
+        if !env_matches(meta, wanted_env, &wanted_name) {
             continue;
         }
         if req.kind.is_some_and(|k| k != meta.kind) {

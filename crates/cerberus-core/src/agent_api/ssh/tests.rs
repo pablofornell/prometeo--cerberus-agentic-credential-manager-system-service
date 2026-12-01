@@ -35,6 +35,7 @@ fn ssh_item(ws: WorkspaceId, payload: Payload, env: Environment) -> ItemInput {
         category: "SSH key".to_owned(),
         tags: Vec::new(),
         environment: env,
+        environment_name: None,
         target: Some("build-01".to_owned()),
         custom,
         expires_at: None,

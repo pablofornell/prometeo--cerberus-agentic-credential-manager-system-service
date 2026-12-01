@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-key-remove"
+description = "Enables the usb_key_remove command without any pre-configured scope."
+commands.allow = ["usb_key_remove"]
+
+[[permission]]
+identifier = "deny-usb-key-remove"
+description = "Denies the usb_key_remove command without any pre-configured scope."
+commands.deny = ["usb_key_remove"]

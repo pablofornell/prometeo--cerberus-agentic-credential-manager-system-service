@@ -16,6 +16,7 @@ import { Brand } from "./Brand";
 import { messages } from "./messages";
 import { UnlockForm } from "./UnlockForm";
 import "./unlock.css";
+import { serverName } from "../../remote/serverName";
 
 function NoVault() {
   const t = useScreenT(messages);
@@ -101,14 +102,14 @@ function RemoteProblem({ remote }: { remote: RemoteStatusView }) {
         ? r("protocol.title")
         : code === "admin_cert_required"
           ? r("revoked.title")
-          : r("unreachable.title", { label: remote.label });
+          : r("unreachable.title", { label: serverName(remote.label, remote.vault) });
   const body = code === "admin_cert_required" ? r("revoked.body") : errorText({ code, message: "", command: "vault_status", retryAfterSeconds: null, fields: [] });
   return (
     <div className="unlock">
       <Brand mode="locked" title={title}>
         <p className="sub reason">{body}</p>
       </Brand>
-      <ProfileFacts label={remote.label} url={remote.url} operator={remote.operator_id} notAfter={remote.not_after} />
+      <ProfileFacts label={remote.label} url={remote.url} vault={remote.vault} operator={remote.operator_id} notAfter={remote.not_after} />
       <div className="actions">
         <Button
           variant="primary"

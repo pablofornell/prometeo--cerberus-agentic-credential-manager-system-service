@@ -9,6 +9,8 @@ import { Button, ErrorState, errorText, Field, Icon, Notice, Skeleton } from "..
 import { useOperators, useVaultStatus } from "../../ipc/queries";
 import { Brand } from "./Brand";
 import { messages } from "./messages";
+import { UsbOffer } from "./UsbOffer";
+import { serverName } from "../../remote/serverName";
 
 const initials = (label: string) =>
   label
@@ -54,6 +56,9 @@ export function UnlockForm({ remote = null }: { remote?: RemoteStatusView | null
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<UiError | null>(null);
+  // The USB key (ADR-0035): the last try that failed, and whether a try with it is running.
+  const [usbProblem, setUsbProblem] = useState<string | null>(null);
+  const [viaUsb, setViaUsb] = useState(false);
   const phraseRef = useRef<HTMLInputElement>(null);
   const recoveryRef = useRef<HTMLTextAreaElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -113,6 +118,7 @@ export function UnlockForm({ remote = null }: { remote?: RemoteStatusView | null
     setBusy(true);
     setProblem(null);
     setFailure(null);
+    setUsbProblem(null);
     // The secret leaves the fields (and the DOM) while the key is derived; it lives only in this call.
     setPhrase("");
     setRecovery("");
@@ -131,6 +137,32 @@ export function UnlockForm({ remote = null }: { remote?: RemoteStatusView | null
       await fail(isIpcFailure(error) ? error.error : null);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const unlockWithUsb = async (handle: string) => {
+    if (busy || waiting || opening) return;
+    setBusy(true);
+    setViaUsb(true);
+    setProblem(null);
+    setFailure(null);
+    setUsbProblem(null);
+    try {
+      await ipc.vaultUnlockUsb(handle);
+      setPhrase("");
+      setRecovery("");
+      setOpening(true);
+      await queryClient.invalidateQueries({ queryKey: qk.vault.status() });
+    } catch (error) {
+      const wire = isIpcFailure(error) ? error.error : null;
+      if (wire?.code === "bad_credentials") setUsbProblem(t("usb.problem.wrong"));
+      else if (wire?.code === "unavailable") setUsbProblem(t("usb.problem.read"));
+      // The wait after too many tries is shown by the status line and the timer.
+      else if (wire?.code !== "too_many_failures") setFailure(wire ?? { code: "ipc_unreachable", message: "", command: "vault_unlock_usb", retryAfterSeconds: null, fields: [] });
+      await queryClient.invalidateQueries({ queryKey: qk.vault.status() });
+    } finally {
+      setBusy(false);
+      setViaUsb(false);
     }
   };
 
@@ -173,7 +205,7 @@ export function UnlockForm({ remote = null }: { remote?: RemoteStatusView | null
     <form className={opening ? "unlock opening" : "unlock"} noValidate aria-busy={busy || undefined} onSubmit={(e) => void submit(e)}>
       {/* The head is the mark and the title only; why the vault locked is its one line. The wait text sits in the timer
           and the opening and deriving text in the footer, so the head keeps its height in every state. */}
-      <Brand mode={opening ? "open" : busy ? "spin" : "locked"} title={isWait ? t("wait.title") : busy ? t("loading.title") : remote ? t("remote.title", { label: remote.label }) : t("title")} headingRef={headingRef}>
+      <Brand mode={opening ? "open" : busy ? "spin" : "locked"} title={isWait ? t("wait.title") : busy ? t("loading.title") : remote ? t("remote.title", { label: serverName(remote.label, remote.vault) }) : t("title")} headingRef={headingRef}>
         {remote && (
           <p className="sub host" title={remote.url}>
             {hostOf(remote.url)}
@@ -200,6 +232,10 @@ export function UnlockForm({ remote = null }: { remote?: RemoteStatusView | null
           {failureText} <span className="code block">{t("fail.line", { command: failure.command, code: failure.code })}</span>
         </Notice>
       )}
+
+      {/* A stick with a key of this vault, when the person turned the feature on. Never in remote mode: the key stays on
+          this device (ADR-0035). */}
+      {remote === null && <UsbOffer disabled={busy || opening || isWait} problem={usbProblem} onUnlock={(handle) => void unlockWithUsb(handle)} />}
 
       {mode === "phrase" && list.length > 0 && (
         // The timer is drawn over the hidden operator list (one grid cell, with room reserved for the timer), so the wait
@@ -302,7 +338,7 @@ export function UnlockForm({ remote = null }: { remote?: RemoteStatusView | null
             live region). */}
         <span role="status" className={warnTries ? "warn" : undefined}>
           {warnTries && <Icon name="alert" size={14} />}
-          {opening ? (remote ? t("remote.opening") : t("opening")) : busy ? t("loading.body") : triesText}
+          {opening ? (remote ? t("remote.opening") : t("opening")) : busy ? (viaUsb ? t("usb.busy") : t("loading.body")) : triesText}
         </span>
       </div>
     </form>

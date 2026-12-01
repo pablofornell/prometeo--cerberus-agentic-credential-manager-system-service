@@ -206,7 +206,7 @@ impl VaultService {
         chain_der: &[Vec<u8>],
         key_der: &SecretBytes,
     ) -> Result<(), CoreError> {
-        let guard = self.authorize(ctx, OperatorRole::Owner).await?;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
         if chain_der.is_empty() || chain_der.len() > MAX_CUSTOM_CHAIN {
             return Err(CoreError::Corrupt);
         }
@@ -234,7 +234,7 @@ impl VaultService {
     /// # Errors
     /// `Locked`, `Forbidden`, `RoleNotAllowed`, or a storage error.
     pub async fn tls_custom_clear(&self, ctx: &OperatorContext) -> Result<bool, CoreError> {
-        let guard = self.authorize(ctx, OperatorRole::Owner).await?;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
         let mut tx = self.inner.store.begin().await?;
         let existed = tx.delete_setting(TLS_CUSTOM_SETTING).await?;
         tx.commit().await?;

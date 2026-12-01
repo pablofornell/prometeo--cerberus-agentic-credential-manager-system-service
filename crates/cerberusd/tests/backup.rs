@@ -54,6 +54,7 @@ fn login(workspace: WorkspaceId, n: usize) -> ItemInput {
         category: "Web login".to_owned(),
         tags: vec!["shop".to_owned()],
         environment: Environment::Dev,
+        environment_name: None,
         target: Some("https://shop.example.test/login".to_owned()),
         custom: BTreeMap::new(),
         expires_at: None,

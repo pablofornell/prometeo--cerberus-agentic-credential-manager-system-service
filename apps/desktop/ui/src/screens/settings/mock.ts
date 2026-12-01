@@ -3,6 +3,7 @@ import type { OperatorPublic_Serialize, OperatorRole, Value } from "../../bindin
 import { mockError, type MockHandlers } from "../../ipc/mock/core";
 import { fixtureNetwork, fixtureSettings, LOCAL_CA_PIN, MOCK_OPERATORS } from "../../ipc/mock/fixtures";
 import { MOCK_RECOVERY_KEY } from "../create/mock";
+import { resetUsbMock, usbHandlers } from "./usbMock";
 
 let settings = fixtureSettings();
 let network = fixtureNetwork();
@@ -13,12 +14,15 @@ export const resetSettingsMock = () => {
   settings = fixtureSettings();
   network = fixtureNetwork();
   operators = MOCK_OPERATORS.map((o) => ({ ...o }));
+  resetUsbMock();
 };
 
 type Args = Record<string, unknown> | undefined;
 const arg = <T>(args: Args, key: string): T => (args as Record<string, T>)[key] as T;
 
 export const handlers: MockHandlers = {
+  // The USB access key (ADR-0035). The unlock screen reads the same mock state.
+  ...usbHandlers,
   settings_get: () => ({ values: settings }),
   settings_set: (args) => {
     const key = arg<string>(args, "key");

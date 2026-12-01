@@ -5,6 +5,7 @@ import { qk } from "../ipc/keys";
 import { useRemote } from "../state/backendMode";
 import { Button, Dialog, HoldButton, useToast } from "../ui";
 import { closeOverlay, overlayStore } from "./uiStore";
+import { serverName } from "../remote/serverName";
 
 /** "Lock and revoke all": a 1 s hold is the safety. There is no single key for it (IA section 5). */
 export function PanicDialog() {
@@ -25,7 +26,7 @@ export function PanicDialog() {
       open={overlay === "panic"}
       onOpenChange={(open) => !open && closeOverlay()}
       title={remote ? t("remote.panic.title") : t("panic.title")}
-      description={remote ? t("remote.panic.body", { label: remote.label }) : t("panic.body")}
+      description={remote ? t("remote.panic.body", { label: serverName(remote.label, remote.vault) }) : t("panic.body")}
       footer={
         <>
           <Button onClick={closeOverlay}>{t("panic.cancel")}</Button>

@@ -90,7 +90,7 @@ export function ItemList({ items, view, selectedId, onSelect, onOpen, agentNames
                 <KindIcon kind={item.kind} prod={item.environment === "prod"} />
                 <span className="vb-meta">
                   <Ttl item={item} size={22} />
-                  <EnvBadge env={item.environment} />
+                  <EnvBadge env={item.environment} name={item.environment_name} />
                 </span>
               </div>
               <div>
@@ -130,7 +130,7 @@ export function ItemList({ items, view, selectedId, onSelect, onOpen, agentNames
                   <RoleChip role={item.role_label} />
                 </span>
               )}
-              <EnvBadge env={item.environment} />
+              <EnvBadge env={item.environment} name={item.environment_name} />
             </span>
           </li>
         );

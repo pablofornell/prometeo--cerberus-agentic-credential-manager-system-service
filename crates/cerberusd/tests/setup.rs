@@ -132,6 +132,8 @@ fn with_token(code: &SetupCode, token: &str) -> SetupCode {
         url: code.url.clone(),
         token: WireSecret::new(token.to_owned()),
         pin: code.pin.clone(),
+        vault: code.vault.clone(),
+        setup_port: code.setup_port,
     }
 }
 

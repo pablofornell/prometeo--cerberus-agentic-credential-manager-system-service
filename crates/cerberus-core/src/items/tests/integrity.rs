@@ -301,6 +301,7 @@ async fn aud27_item_update_names_the_changed_fields() {
         category: changed.category.clone(),
         tags: changed.tags.clone(),
         environment: changed.environment,
+        environment_name: None,
         target: changed.target.clone(),
         custom: changed.custom.clone(),
         expires_at: None,

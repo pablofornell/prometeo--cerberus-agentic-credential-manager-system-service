@@ -59,11 +59,18 @@ describe("badges", () => {
     render(
       <>
         <EnvBadge env="prod" />
+        <EnvBadge env="other" name="preprod" />
+        <EnvBadge env="other" />
+        <EnvBadge env="dev" name="ignored" />
         <RoleChip role="admin" />
         <RoleChip role="deploy bot" />
       </>,
     );
     expect(screen.getByText("prod")).toHaveClass("env", "prod");
+    expect(screen.getByText("preprod")).toHaveClass("env", "other");
+    expect(screen.getByText("other")).toHaveClass("env", "other");
+    expect(screen.getByText("dev")).toHaveClass("env", "dev");
+    expect(screen.queryByText("ignored")).not.toBeInTheDocument();
     expect(screen.getByText("deploy bot")).toHaveClass("custom");
     expect(screen.getByText("admin")).not.toHaveClass("custom");
   });

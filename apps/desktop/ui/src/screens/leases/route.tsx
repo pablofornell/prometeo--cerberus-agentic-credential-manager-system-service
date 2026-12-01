@@ -84,7 +84,7 @@ function LeaseTable({ leases, agentName, items, now, onRevoke, s }: {
             <tr key={l.view.id} {...target}>
               <td>{agent}</td>
               <td>
-                {title} {item && <EnvBadge env={item.environment} />}
+                {title} {item && <EnvBadge env={item.environment} name={item.environment_name} />}
               </td>
               <td className="mono small">{l.view.permission}</td>
               <td className="src">{s(`from.${l.source}`)}</td>
@@ -147,7 +147,7 @@ function SessionItems({ canEdit, agentName }: { canEdit: boolean; agentName: (id
                       <div className="title">{item.title}</div>
                       <div className="sub">{sub}</div>
                     </div>
-                    <EnvBadge env={item.environment} />
+                    <EnvBadge env={item.environment} name={item.environment_name} />
                     {canEdit && (
                       <Button size="sm" variant="danger-ghost" aria-label={s("sessions.delete.label", { title: item.title })} onClick={() => setDeleting(item)}>
                         {s("sessions.delete")}

@@ -10,7 +10,7 @@ import type {
   SshKeyDraft,
   TotpAlgorithmView,
 } from "../../bindings";
-import { DEFAULT_CATEGORY } from "../vault/kinds";
+import { DEFAULT_CATEGORY, envNameProblem, normalizeEnvName } from "../vault/kinds";
 import { cleanRustdeskId, isRustdeskId, RUSTDESK_KEYS } from "../vault/rustdesk";
 
 export interface Pair {
@@ -27,6 +27,8 @@ export interface FormState {
   /** True once the person picked a category, so a kind change no longer replaces it. */
   categoryTouched: boolean;
   environment: Environment;
+  /** The name of an `other` environment. Only sent when the environment is `other`. */
+  environmentName: string;
   roleLabel: string;
   target: string;
   description: string;
@@ -115,6 +117,7 @@ export function initialState(kind: ItemKind = "web_login", workspaceId = ""): Fo
     category: DEFAULT_CATEGORY[kind],
     categoryTouched: false,
     environment: "dev",
+    environmentName: "",
     roleLabel: "",
     target: "",
     description: "",
@@ -195,6 +198,7 @@ export function fromItem(detail: Detail): FormState {
     category: s.category,
     categoryTouched: true,
     environment: s.environment,
+    environmentName: text(s.environment_name),
     roleLabel: text(s.role_label),
     target: text(s.target),
     description: s.description,
@@ -345,6 +349,7 @@ export function toInput(state: FormState, nowMs: number): ItemInput {
     category: state.category.trim(),
     tags: parseTags(state.tags),
     environment: state.environment,
+    environment_name: state.environment === "other" ? orNull(normalizeEnvName(state.environmentName)) : null,
     target: orNull(state.target),
     custom,
     expires_at: expiryOf(state, nowMs),
@@ -358,6 +363,10 @@ export function localProblems(state: FormState): Record<string, string> {
   const problems: Record<string, string> = {};
   if (state.title.trim() === "") problems.title = "title";
   if (state.workspaceId === "") problems.workspace = "workspace";
+  if (state.environment === "other") {
+    const problem = envNameProblem(normalizeEnvName(state.environmentName));
+    if (problem) problems.environment_name = `envName.${problem}`;
+  }
   if (state.kind === "ssh_key" && !state.sshDraft && !state.keepSecret) problems["payload.private_key"] = "key";
   if (state.kind === "rustdesk" && !isRustdeskId(cleanRustdeskId(state.rdId))) problems["custom.rustdesk_id"] = "rustdeskId";
   if (state.expiry === "date" && Number.isNaN(new Date(state.expiryDate).getTime())) problems.expires_at = "date";
@@ -366,7 +375,7 @@ export function localProblems(state: FormState): Record<string, string> {
 
 /** Field paths the form shows next to a control. Other problems go to the banner. */
 const INLINE =
-  /^(title|description|role_label|category|target|tags(\[\d+\])?|expires_at|max_uses|workspace|custom\.(machine|host|port|user|rustdesk_id|id_server|relay_server|server_key)|payload\.(username|password|url|totp|key|key_id|header_name|base_url|passphrase|private_key|public_key|fingerprint|token|token_type|storage_state|origin|engine|host|port|database|provider|access_key_id|secret_access_key|session_token|region|cert_pem|key_pem|chain_pem|text)|payload\.(vars|params|extra)(\..+)?|vars(\..+)?|params(\..+)?|extra(\..+)?)$/;
+  /^(title|description|role_label|category|environment_name|target|tags(\[\d+\])?|expires_at|max_uses|workspace|custom\.(machine|host|port|user|rustdesk_id|id_server|relay_server|server_key)|payload\.(username|password|url|totp|key|key_id|header_name|base_url|passphrase|private_key|public_key|fingerprint|token|token_type|storage_state|origin|engine|host|port|database|provider|access_key_id|secret_access_key|session_token|region|cert_pem|key_pem|chain_pem|text)|payload\.(vars|params|extra)(\..+)?|vars(\..+)?|params(\..+)?|extra(\..+)?)$/;
 
 export const isInline = (field: string): boolean => INLINE.test(field);
 

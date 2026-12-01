@@ -25,7 +25,10 @@ A wrong match can give an agent the wrong role, so the engine must prefer "ask t
    Items with no app match are removed.
 3. **Hard filters**:
    - `environment` given: keep exact matches only. Synonyms: `production`→`prod`, `stage`/`stg`→`staging`,
-     `development`/`local`→`dev`.
+     `development`/`local`→`dev`. Any other name matches the items with environment `other` and that
+     name (case and word separators ignored, so `Pre Prod` and `pre-prod` are the same). `other` itself
+     matches every `other` item, named or not. An item has a name only when its environment is `other`
+     (an operator sets it; it is stored in the sealed item metadata, at most 32 characters).
    - `kind` given: keep exact matches only.
 4. **Role** (when `role` is given):
    - exact normalized role label, or same synonym class: **+50**. Classes: admin = {admin, administrator,

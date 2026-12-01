@@ -81,9 +81,9 @@ export function NameStep({ name, onName, hosts, onHosts, onNext }: NameStepProps
               </li>
             ))}
           </ul>
-          <div className="input-row">
-            <Field label={t("hosts.add.label")} className="grow" {...(extraProblem ? { problem: extraProblem } : {})}>
-              {(control) => (
+          <Field label={t("hosts.add.label")} {...(extraProblem ? { problem: extraProblem } : {})}>
+            {(control) => (
+              <div className="input-row">
                 <Input
                   {...control}
                   mono
@@ -98,12 +98,12 @@ export function NameStep({ name, onName, hosts, onHosts, onNext }: NameStepProps
                     }
                   }}
                 />
-              )}
-            </Field>
-            <Button icon="plus" onClick={addHost}>
-              {t("hosts.add.button")}
-            </Button>
-          </div>
+                <Button icon="plus" onClick={addHost}>
+                  {t("hosts.add.button")}
+                </Button>
+              </div>
+            )}
+          </Field>
         </div>
       </details>
       <Nav>

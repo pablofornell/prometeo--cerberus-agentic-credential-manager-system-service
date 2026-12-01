@@ -427,6 +427,9 @@ pub struct ItemInputView {
     pub tags: Vec<String>,
     /// Environment.
     pub environment: Environment,
+    /// Name of the `other` environment, for example `qa`. Dropped for the other environments.
+    #[serde(default)]
+    pub environment_name: Option<String>,
     /// Target: URL, host, machine or app name.
     pub target: Option<String>,
     /// Extra facts by name.
@@ -454,6 +457,7 @@ impl ItemInputView {
             category: self.category,
             tags: self.tags,
             environment: self.environment.into(),
+            environment_name: self.environment_name,
             target: self.target,
             custom: self.custom,
             expires_at: opt_parse_ts("expires_at", self.expires_at.as_deref())?,
@@ -513,6 +517,8 @@ pub struct ItemSummaryView {
     pub tags: Vec<String>,
     /// Environment.
     pub environment: Environment,
+    /// Name of the environment when it is `other`.
+    pub environment_name: Option<String>,
     /// Slug of the workspace.
     pub workspace: String,
     /// Target.
@@ -542,6 +548,7 @@ impl From<CoreItemSummary> for ItemSummaryView {
             category: value.category,
             tags: value.tags,
             environment: value.environment.into(),
+            environment_name: value.environment_name,
             workspace: value.workspace,
             target: value.target,
             created_by: value.created_by,

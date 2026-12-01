@@ -9,6 +9,7 @@ import { useNow } from "../../state/time";
 import { AgentDetail, STATUS_TONE } from "./AgentDetail";
 import { CreateAgentDialog } from "./dialogs";
 import { ago, useAgentsT } from "./format";
+import { AgentPromptPanel } from "./PromptPanel";
 import { QueryGate } from "./QueryGate";
 import { useAgents } from "./queries";
 import { TokenDialog, type TokenReveal } from "./TokenDialog";
@@ -77,27 +78,33 @@ export default function AgentsScreen() {
         {(agents) => {
           if (agents.length === 0) {
             return (
-              <EmptyState
-                as="h2"
-                icon="bot"
-                title={t("empty.agents.title")}
-                body={s("empty.body")}
-                action={
-                  canEdit ? (
-                    <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
-                      {s("new")}
-                    </Button>
-                  ) : undefined
-                }
-              />
+              <>
+                <EmptyState
+                  as="h2"
+                  icon="bot"
+                  title={t("empty.agents.title")}
+                  body={s("empty.body")}
+                  action={
+                    canEdit ? (
+                      <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+                        {s("new")}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+                <AgentPromptPanel className="prompt-panel" />
+              </>
             );
           }
           const selected = agents.find((a) => a.id === picked) ?? agents[0];
           return (
-            <div className="agents">
-              <AgentList agents={agents} selectedId={selected?.id ?? null} onSelect={setPicked} />
-              {selected && <AgentDetail key={selected.id} agent={selected} canEdit={canEdit} localOnly={localOnly} onReveal={setReveal} />}
-            </div>
+            <>
+              <AgentPromptPanel className="prompt-panel" agent={selected && selected.status !== "revoked" ? { id: selected.id, name: selected.name } : undefined} />
+              <div className="agents">
+                <AgentList agents={agents} selectedId={selected?.id ?? null} onSelect={setPicked} />
+                {selected && <AgentDetail key={selected.id} agent={selected} canEdit={canEdit} localOnly={localOnly} onReveal={setReveal} />}
+              </div>
+            </>
           );
         }}
       </QueryGate>

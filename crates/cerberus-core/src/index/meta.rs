@@ -48,6 +48,8 @@ pub struct ItemMeta {
     pub tags: Vec<Zeroizing<String>>,
     /// Environment.
     pub environment: Environment,
+    /// Name of the environment when it is `Other`, for example `qa`. `None` for the others.
+    pub environment_name: Option<Zeroizing<String>>,
     /// Target URL, host or app name.
     pub target: Option<Zeroizing<String>>,
     /// Who made the item.
@@ -126,6 +128,9 @@ struct ItemBodyOut<'a> {
     category: &'a str,
     tags: Vec<&'a str>,
     environment: Environment,
+    /// Left out when empty, so metadata of items without a name is the same bytes as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment_name: Option<&'a str>,
     target: Option<&'a str>,
     created_by: CreatedBy,
     max_uses: Option<u32>,
@@ -158,6 +163,9 @@ struct ItemBodyIn {
     category: ZText,
     tags: Vec<ZText>,
     environment: Environment,
+    /// Missing in metadata written before environment names.
+    #[serde(default)]
+    environment_name: Option<ZText>,
     target: Option<ZText>,
     created_by: CreatedBy,
     max_uses: Option<u32>,
@@ -217,6 +225,7 @@ pub fn encode_item_meta(meta: &ItemMeta) -> Result<Zeroizing<Vec<u8>>, CoreError
         category: &meta.category,
         tags: meta.tags.iter().map(|t| t.as_str()).collect(),
         environment: meta.environment,
+        environment_name: meta.environment_name.as_deref().map(String::as_str),
         target: meta.target.as_deref().map(String::as_str),
         created_by: meta.created_by,
         max_uses: meta.max_uses,
@@ -275,6 +284,7 @@ pub fn decode_item_meta(
         category: zs(body.category),
         tags: body.tags.into_iter().map(zs).collect(),
         environment: body.environment,
+        environment_name: body.environment_name.map(zs),
         target: body.target.map(zs),
         created_by: body.created_by,
         max_uses: body.max_uses,

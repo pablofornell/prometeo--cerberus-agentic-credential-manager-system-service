@@ -48,6 +48,9 @@ pub struct ItemInput<P = Payload> {
     pub tags: Vec<String>,
     /// Environment.
     pub environment: Environment,
+    /// Name of the environment when `environment` is `Other`, for example `qa`. Ignored (and
+    /// dropped) for the other environments.
+    pub environment_name: Option<String>,
     /// Target: URL, host, machine name or app name.
     pub target: Option<String>,
     /// Extra facts by name (at most 20). SSH keys use `machine`, `host`, `port`, `user`.
@@ -90,6 +93,7 @@ impl From<ItemInput> for ItemUpdate {
             category: input.category,
             tags: input.tags,
             environment: input.environment,
+            environment_name: input.environment_name,
             target: input.target,
             custom: input.custom,
             expires_at: input.expires_at,
@@ -316,6 +320,7 @@ fn build_meta<P>(
         category: zs(&input.category),
         tags: input.tags.iter().map(|t| zs(t)).collect(),
         environment: input.environment,
+        environment_name: input.environment_name.as_deref().map(zs),
         target: input.target.as_deref().map(zs),
         created_by,
         max_uses: input.max_uses,
@@ -725,7 +730,9 @@ impl VaultService {
         write: Commit<'_>,
     ) -> Result<EndedLeases, CoreError> {
         let row = write.row();
-        let moved = old.environment != new.environment || old.workspace_id != new.workspace_id;
+        let moved = old.environment != new.environment
+            || old.environment_name != new.environment_name
+            || old.workspace_id != new.workspace_id;
         let candidates = if moved {
             self.store().leases_of_item(row.id).await?
         } else {
@@ -1314,6 +1321,10 @@ fn change_details(event: AuditEvent, old: &ItemMeta, new: &ItemMeta) -> AuditEve
         ("category", old.category != new.category),
         ("tags", old.tags != new.tags),
         ("environment", old.environment != new.environment),
+        (
+            "environment_name",
+            old.environment_name != new.environment_name,
+        ),
         ("target", old.target != new.target),
         ("custom", old.custom != new.custom),
         ("expires_at", old.expires_at != new.expires_at),

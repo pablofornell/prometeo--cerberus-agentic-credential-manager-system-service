@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { t as shellT, useScreenT } from "../../i18n";
 import type { Value } from "../../bindings";
 import { isIpcFailure, type UiError } from "../../ipc/client";
-import { useSettings, useVaultStatus } from "../../ipc/queries";
+import { useSettings, useUsbSession, useVaultStatus } from "../../ipc/queries";
 import { LocalOnlyNotice } from "../../remote/LocalOnly";
 import { useCan, useRole } from "../../state/session";
 import { EmptyState, ErrorState, errorText, Notice, Skeleton, type IconName } from "../../ui";
@@ -44,6 +44,7 @@ export default function SettingsScreen() {
   // A remote server has no desktop settings to read (settings_get is local only).
   const settings = useSettings(remote === null);
   const role = useRole();
+  const usbSession = useUsbSession();
   const canOperator = useCan("operator");
   const canOwner = useCan("owner");
   const [saveError, setSaveError] = useState<UiError | null>(null);
@@ -133,6 +134,7 @@ export default function SettingsScreen() {
         {Object.keys(values).length === 0 && <EmptyState gate title={shellT("empty.settings.title")} body={t("defaults.body")} />}
         {role === "operator" && <Notice tone="info" title={t("role.operator.note")} />}
         {role === "viewer" && <Notice tone="info" title={t("role.viewer.note")} />}
+        {usbSession && <Notice tone="warn" title={t("usb.session.title")}>{t("usb.session.body")}</Notice>}
         <SecuritySection
           values={values}
           status={status.data}

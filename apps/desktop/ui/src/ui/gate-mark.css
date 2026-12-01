@@ -12,8 +12,8 @@
 
 .gate-mark__ring {
   transition: stroke-dasharray var(--d-gate) var(--ease-standard), stroke-dashoffset var(--d-gate) var(--ease-standard), transform var(--d-gate) var(--ease-standard);
-  transform-origin: center;
-  transform-box: fill-box;
+  /* The ring centre in user units. No `fill-box`: the origin does not depend on the bounding box of a dashed stroke. */
+  transform-origin: 12px 12px;
 }
 
 /* Working: the rings turn at their own speeds and the aurora drifts inside the core. */

@@ -33,7 +33,10 @@ writes to `vault.cerberus`, `vault.cerberus-wal` and `vault.cerberus-shm` all th
 different moments, can be torn. It may not open, or it may lose the last commits without any error. You find this out
 only at the restore.
 
-Use `cerberusd backup`. It makes the copy with SQLite itself (`VACUUM INTO`), in one read transaction. The daemon keeps
+Use `cerberusd backup`. Without `--vault` it backs up **every vault** of the server (the default vault and each named vault,
+[daemon guide section 8](cerberusd.md#8-more-than-one-vault-on-one-server-adr-0036)): one file per vault in the same folder, and `--keep`
+prunes each vault's own files. `--vault <name>` (or `--vault default`) backs up one vault. A vault that fails does not stop the
+others, and the command exits non-zero. `--out` must be a folder when the server has more than one vault. It makes the copy with SQLite itself (`VACUUM INTO`), in one read transaction. The daemon keeps
 running and keeps writing. The copy is the vault as it was at one moment, and it is checked before it gets its final name.
 
 ```

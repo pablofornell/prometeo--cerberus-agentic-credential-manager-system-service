@@ -37,14 +37,15 @@ CREATE TABLE vault_header (
 ) STRICT;
 
 ------------------------------------------------------------------------------------------------------------------
--- Key slots. One per operator (kind 'passphrase') plus at most one 'recovery' slot.
+-- Key slots. One per operator (kind 'passphrase') plus at most one 'recovery' slot and any number of 'usb_key' slots
+-- (migration 0003, ADR-0035: a random key kept on a USB drive, always role owner).
 -- The operator ID is the key slot ID of a passphrase slot (ADR-0009).
 -- Plain: KDF parameters, label and role are needed before unlock.
 -- `label` is the operator display label shown on the unlock screen (accepted leak, threat model I-3).
 ------------------------------------------------------------------------------------------------------------------
 CREATE TABLE key_slots (
     id              TEXT    PRIMARY KEY,
-    kind            TEXT    NOT NULL CHECK (kind IN ('passphrase', 'recovery')),
+    kind            TEXT    NOT NULL CHECK (kind IN ('passphrase', 'recovery', 'usb_key')),  -- 'usb_key': migration 0003 (ADR-0035)
     label           TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 64),
     role            TEXT    NOT NULL CHECK (role IN ('owner', 'operator', 'viewer')),
     kdf_alg         TEXT    NOT NULL CHECK (kdf_alg IN ('argon2id', 'hkdf-sha256')),
@@ -60,7 +61,8 @@ CREATE TABLE key_slots (
     last_unlock_at  INTEGER,
     CHECK ((kind = 'passphrase' AND kdf_alg = 'argon2id'
             AND argon2_version IS NOT NULL AND m_cost_kib IS NOT NULL AND t_cost IS NOT NULL AND p_cost IS NOT NULL)
-        OR (kind = 'recovery' AND kdf_alg = 'hkdf-sha256' AND role = 'owner'))
+        OR (kind = 'recovery' AND kdf_alg = 'hkdf-sha256' AND role = 'owner')
+        OR (kind = 'usb_key' AND kdf_alg = 'hkdf-sha256' AND role = 'owner'))
 ) STRICT;
 CREATE UNIQUE INDEX key_slots_one_recovery ON key_slots (kind) WHERE kind = 'recovery';
 

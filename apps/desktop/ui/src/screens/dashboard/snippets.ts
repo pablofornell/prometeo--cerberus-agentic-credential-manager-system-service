@@ -18,7 +18,8 @@ export interface Snippet {
   code: string;
 }
 
-export function mcpSnippets(url: string, pin: string): Snippet[] {
+/** `vault` is the named vault of the server that the agent works in (ADR-0036); nothing is added for the default vault. */
+export function mcpSnippets(url: string, pin: string, vault?: string | null): Snippet[] {
   const json = JSON.stringify(
     {
       mcpServers: {
@@ -26,6 +27,7 @@ export function mcpSnippets(url: string, pin: string): Snippet[] {
           command: "cerberus-mcp",
           env: {
             CERBERUS_URL: url,
+            ...(vault ? { CERBERUS_VAULT: vault } : {}),
             CERBERUS_CA_FILE: CA_FILE,
             CERBERUS_CA_PIN: pin,
             CERBERUS_TOKEN_FILE: TOKEN_FILE,
@@ -65,12 +67,13 @@ export function restSnippets(url: string): Snippet[] {
   ];
 }
 
-export function cliSnippets(url: string, pin: string): Snippet[] {
+export function cliSnippets(url: string, pin: string, vault?: string | null): Snippet[] {
   return [
     {
       label: "shell",
       code: [
         `export CERBERUS_URL=${url}`,
+        ...(vault ? [`export CERBERUS_VAULT=${vault}`] : []),
         `export CERBERUS_CA_FILE=${CA_FILE}`,
         `export CERBERUS_CA_PIN=${pin}`,
         `export CERBERUS_TOKEN_FILE=${TOKEN_FILE}`,

@@ -49,7 +49,7 @@ pub async fn agent_create(
     key: AgentKeyInputView,
 ) -> IpcResult<AgentCreated> {
     check(window, "agent_create")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     refuse_unbound_key_on_lan(state)?;
     let (agent, new_key) = core
         .create_agent(&ctx, input.into(), key.into_core()?)
@@ -99,7 +99,7 @@ pub async fn agent_key_create(
     key: AgentKeyInputView,
 ) -> IpcResult<AgentKeyCreated> {
     check(window, "agent_key_create")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     refuse_unbound_key_on_lan(state)?;
     let new_key = core
         .create_agent_key(&ctx, id("agent_id", &agent_id)?, key.into_core()?)
@@ -119,7 +119,7 @@ pub async fn agent_key_rotate(
     overlap_seconds: u32,
 ) -> IpcResult<AgentKeyCreated> {
     check(window, "agent_key_rotate")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     let key_id_parsed: AgentKeyId = id("key_id", &key_id)?;
     if state.prefs().is_lan() {
         // The new key keeps the binding of the old one. A key without one must not be copied.
@@ -165,7 +165,7 @@ pub async fn agent_issue_client_cert(
     dest_dir: String,
 ) -> IpcResult<IssuedClientCert> {
     check(window, "agent_issue_client_cert")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     core.authorize_role(&ctx, CoreRole::Owner).await?;
     let key_id: AgentKeyId = id("key_id", &key_id)?;
     let dir = files::existing_dir("dest_dir", &dest_dir)?;

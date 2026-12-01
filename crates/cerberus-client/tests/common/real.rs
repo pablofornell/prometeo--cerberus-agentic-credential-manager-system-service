@@ -43,6 +43,7 @@ fn web_login(workspace_id: WorkspaceId, title: &str, environment: Environment) -
         category: "Web login".to_owned(),
         tags: vec!["shop".to_owned()],
         environment,
+        environment_name: None,
         target: Some("https://shop.example.test/login".to_owned()),
         custom: BTreeMap::new(),
         expires_at: None,

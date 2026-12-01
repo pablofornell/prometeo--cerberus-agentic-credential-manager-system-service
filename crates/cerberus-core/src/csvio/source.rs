@@ -33,7 +33,7 @@ pub enum Field {
     Role,
     /// Category.
     Category,
-    /// Environment: `dev`, `staging`, `prod` or `other`.
+    /// Environment: `dev`, `staging`, `prod`, `other` or `other:<name>`.
     Environment,
 }
 

@@ -27,7 +27,7 @@ says more.
 | **TtlRing** | sizes 20 / 22 / 24 / 28 / 32; tones ok (info), low ≤ 25% (warning), critical ≤ 10% (danger), gate (brass, auto-lock) | live (ticks each second), expired | SVG arc, starts at 12 o'clock. Has `role="img"` and label "4:10 time left". Pair it with text for anything that matters (color is not the only signal). |
 | **GateMark** | open, locked, turning (loading) | opening (unlock) | Three rings with bottom gaps. Locked = closed muted rings. Opening is the one orchestrated motion (640 ms, rings stagger 60 ms). |
 | **GateTrace** | 3 steps: Agent token, Grant, You | pass, wait, fail per step | Dots + labels; text carries the state, dot colors confirm it. |
-| **RoleChip** | preset (admin, normal user, read-only, SAI user), custom (dashed), selectable | pressed | Pill with ring dot. Selectable chips are `button[aria-pressed]`; single-select groups behave as a radio set. |
+| **RoleChip** | preset (admin, normal user, read-only), custom (dashed), selectable | pressed | Pill with ring dot. Selectable chips are `button[aria-pressed]`; single-select groups behave as a radio set. |
 | **EnvBadge** | prod, staging, dev, other | — | prod = red tint + 1 px red inset + triangle mark, so it reads without color. Always the rightmost badge in a row. |
 | **KindIcon** | 10 kinds (web_login globe, api_key key, ssh_key terminal, session_token ticket, browser_session window, database, cloud, certificate badge, env_bundle braces, note file) | prod (red border) | 30 px square, 6 px radius. |
 | **AgentMadeBadge** | — | — | Bot icon + agent name in info blue (T-9: shows poisoning risk). |

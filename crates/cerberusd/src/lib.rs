@@ -10,3 +10,4 @@ pub mod logging;
 pub mod setup;
 pub mod status;
 pub mod unlock;
+pub mod vaults;

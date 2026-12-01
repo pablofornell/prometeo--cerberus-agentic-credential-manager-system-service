@@ -57,6 +57,7 @@ use cerberus_store::{OpenOptions, Store};
 use cerberus_types::wire::{ErrorBody, ErrorDetails, ErrorResponse, FieldProblem, WireSecret};
 use cerberus_types::{
     Clock, ErrorCode, LockReason, OperatorId, OperatorRole, RequestId, Stopwatch, SystemClock,
+    VaultStateKind,
 };
 use data_encoding::BASE64URL_NOPAD;
 use http_body_util::{BodyExt, Full};
@@ -72,9 +73,9 @@ use tokio_rustls::TlsAcceptor;
 use zeroize::Zeroizing;
 
 use crate::config::Config;
-use crate::daemon::{DaemonError, ServeOptions, VAULT_FILE, core_config};
+use crate::daemon::{DaemonError, ServeOptions, VAULT_FILE, core_config, named_core_config};
 use crate::status::probe_addr;
-use crate::unlock::enrol_client;
+use crate::unlock::{EnrolWho, enrol_client};
 
 /// The setup code file in the data directory.
 pub const SETUP_CODE_FILE: &str = "setup-code";
@@ -129,11 +130,30 @@ struct CodeBody<'a> {
     url: &'a str,
     token: &'a str,
     pin: &'a str,
+    /// The vault of a named vault's code (ADR-0036). Absent for the default vault, so the code of a server that has
+    /// no vault yet is the same as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault: Option<&'a str>,
+    /// With `vault`: the port of the throwaway setup listener of that vault (`pin` is the key of its certificate).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setup_port: Option<u16>,
 }
 
-/// The setup code text for a URL, a token and the pin of the setup certificate.
-fn encode_code(url: &str, token: &str, pin: &str) -> Result<Zeroizing<String>, serde_json::Error> {
-    let json = Zeroizing::new(serde_json::to_vec(&CodeBody { url, token, pin })?);
+/// The setup code text for a URL, a token and the pin of the setup certificate. A named vault adds its name and the port
+/// of its own setup listener.
+fn encode_code(
+    url: &str,
+    token: &str,
+    pin: &str,
+    named: Option<(&str, u16)>,
+) -> Result<Zeroizing<String>, serde_json::Error> {
+    let json = Zeroizing::new(serde_json::to_vec(&CodeBody {
+        url,
+        token,
+        pin,
+        vault: named.map(|(vault, _)| vault),
+        setup_port: named.map(|(_, port)| port),
+    })?);
     let mut code = Zeroizing::new(String::with_capacity(
         SETUP_CODE_PREFIX.len() + 4 * json.len() / 3 + 4,
     ));
@@ -240,9 +260,25 @@ struct PeerState {
     blocked_until: Option<Duration>,
 }
 
+/// Which vault a setup makes.
+pub(crate) enum SetupTarget {
+    /// The default vault of a server that has none: the throwaway setup listener, the CA is made with the vault.
+    Default,
+    /// A named vault (ADR-0036), set up over the HTTPS listener of the running server. It owns no CA: the client
+    /// certificate of its admin bundle is signed by the CA of the default vault, `ca`, which must be unlocked.
+    Named {
+        /// The vault name.
+        name: String,
+        /// The default vault, the holder of the server CA.
+        ca: VaultService,
+    },
+}
+
 /// What every connection shares.
-struct Shared {
+pub(crate) struct Shared {
+    /// The settings of this vault: the data directory is the folder of the vault.
     config: Config,
+    target: SetupTarget,
     admin: Arc<AdminState>,
     /// The one-time token. Zeroized when the listener ends.
     token: Zeroizing<String>,
@@ -324,7 +360,7 @@ where
     let tls = bootstrap_tls(&leaf_names(&config.host_names), now)?;
     let token = new_token()?;
     let url = setup_url(config);
-    let code = encode_code(&url, &token, &tls.pin)
+    let code = encode_code(&url, &token, &tls.pin, None)
         .map_err(|error| DaemonError::Io(io::Error::other(error)))?;
     // The sockets first: a bind that fails leaves no code file behind.
     let listeners = bind_all(config).await?;
@@ -337,6 +373,7 @@ where
     let (done_tx, mut done_rx) = oneshot::channel();
     let shared = Arc::new(Shared {
         config: config.clone(),
+        target: SetupTarget::Default,
         admin,
         token,
         url,
@@ -775,20 +812,22 @@ async fn route(
 ) -> Response<Full<Bytes>> {
     match (request.method(), request.uri().path()) {
         (&Method::GET, "/v1/health") => health(shared, peer),
-        (&Method::POST, "/v1/setup") => match setup(shared, peer, conn, request).await {
-            Ok(body) => {
-                // The answer closes its connection after it is written: the end of the connection is the proof
-                // that it left, which the daemon waits for before it goes on.
-                conn.carries_answer.store(true, Ordering::SeqCst);
-                let mut response = respond(200, Bytes::from_owner(Wiped(body)));
-                response.headers_mut().insert(
-                    hyper::header::CONNECTION,
-                    hyper::header::HeaderValue::from_static("close"),
-                );
-                response
+        (&Method::POST, "/v1/setup") => {
+            match setup(shared, peer, conn, request.into_body()).await {
+                Ok(body) => {
+                    // The answer closes its connection after it is written: the end of the connection is the proof
+                    // that it left, which the daemon waits for before it goes on.
+                    conn.carries_answer.store(true, Ordering::SeqCst);
+                    let mut response = respond(200, Bytes::from_owner(Wiped(body)));
+                    response.headers_mut().insert(
+                        hyper::header::CONNECTION,
+                        hyper::header::HeaderValue::from_static("close"),
+                    );
+                    response
+                }
+                Err(failure) => failure.into_response(),
             }
-            Err(failure) => failure.into_response(),
-        },
+        }
         _ => Failure::new(ErrorCode::Unavailable, NO_VAULT_MESSAGE).into_response(),
     }
 }
@@ -855,7 +894,10 @@ struct SetupResponse {
 }
 
 /// Reads the body into a buffer of fixed size, so the passphrase is never copied to a bigger one.
-async fn read_body(mut body: Incoming) -> Result<Zeroizing<Vec<u8>>, Failure> {
+async fn read_body<B>(mut body: B) -> Result<Zeroizing<Vec<u8>>, Failure>
+where
+    B: hyper::body::Body<Data = Bytes> + Unpin,
+{
     let mut out = Zeroizing::new(Vec::with_capacity(MAX_BODY));
     while let Some(frame) = body.frame().await {
         let frame = frame
@@ -876,13 +918,16 @@ async fn read_body(mut body: Incoming) -> Result<Zeroizing<Vec<u8>>, Failure> {
 /// `POST /v1/setup`. The body is read within [`BODY_TIMEOUT`], the token is checked, and then the setup runs in a task of
 /// its own that holds the phase lock: a connection that ends, or a timeout, cannot stop it half way. This function only
 /// waits for the result.
-async fn setup(
+async fn setup<B>(
     shared: &Arc<Shared>,
     peer: IpAddr,
     conn: &Conn,
-    request: Request<Incoming>,
-) -> Result<Zeroizing<Vec<u8>>, Failure> {
-    let body = tokio::time::timeout(BODY_TIMEOUT, read_body(request.into_body()))
+    body: B,
+) -> Result<Zeroizing<Vec<u8>>, Failure>
+where
+    B: hyper::body::Body<Data = Bytes> + Unpin,
+{
+    let body = tokio::time::timeout(BODY_TIMEOUT, read_body(body))
         .await
         .map_err(|_| {
             Failure::new(
@@ -1087,6 +1132,15 @@ async fn create(
     let url = bundle_url(shared, url)?;
     let vault_path = config.data_dir.join(VAULT_FILE);
     check_no_vault(&vault_path)?;
+    // The admin certificate of a named vault is signed by the server CA, which is sealed inside the default vault.
+    if let SetupTarget::Named { ca, .. } = &shared.target
+        && ca.state() != VaultStateKind::Unlocked
+    {
+        return Err(Failure::new(
+            ErrorCode::VaultLocked,
+            "the default vault of this server is locked: unlock it first (`cerberusd unlock`), because the certificate of your device is signed by the server CA, which is sealed in the default vault",
+        ));
+    }
     let kdf = match shared.kdf {
         Some(kdf) => kdf,
         None => measure_kdf().await?,
@@ -1099,7 +1153,7 @@ async fn create(
     }
 
     let mut made = Made::new(&config.data_dir, &vault_path)?;
-    let (core, created) = make_vault(config, &mut made, &owner_label, &phrase, kdf).await?;
+    let (core, created) = make_vault(shared, &mut made, &owner_label, &phrase, kdf).await?;
     if let Some(pause) = shared.pause {
         tokio::time::sleep(pause).await;
     }
@@ -1108,7 +1162,23 @@ async fn create(
         role: OperatorRole::Owner,
         request_id: RequestId::generate(),
     };
-    let bundle = match enrol_client(&core, &shared.admin, &ctx, device, url, created.owner_id).await
+    let (ca_core, vault_name) = match &shared.target {
+        SetupTarget::Default => (&core, None),
+        SetupTarget::Named { name, ca } => (ca, Some(name.clone())),
+    };
+    let bundle = match enrol_client(
+        ca_core,
+        &core,
+        &shared.admin,
+        &ctx,
+        EnrolWho {
+            label: device,
+            url,
+            operator: created.owner_id,
+            vault: vault_name,
+        },
+    )
+    .await
     {
         Ok(bundle) => bundle,
         Err(reply) => {
@@ -1140,7 +1210,7 @@ async fn create(
         }
     };
     drop(response);
-    match move_into_place(config, &core, &mut made).await {
+    match move_into_place(shared, &core, &mut made).await {
         Ok(open) => Ok(Built {
             core: open,
             body,
@@ -1363,7 +1433,7 @@ fn create_new_private(path: &Path) -> io::Result<std::fs::File> {
 /// Reserves the temporary vault file, then makes the vault in it with the core API. The vault is left unlocked and
 /// open. When the vault cannot be made the store is closed and the caller's `Made` removes the files.
 async fn make_vault(
-    config: &Config,
+    shared: &Shared,
     made: &mut Made,
     owner_label: &str,
     phrase: &SecretString,
@@ -1375,7 +1445,6 @@ async fn make_vault(
     })?);
     made.temp_made = true;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let tls = TlsPaths::in_data_dir(&config.data_dir);
     let store = Store::open(
         OpenOptions {
             path: made.temp.clone(),
@@ -1388,7 +1457,7 @@ async fn make_vault(
         tracing::error!(%error, "cannot open the new vault file");
         Failure::internal("the vault file cannot be opened")
     })?;
-    let core = match VaultService::open(store.clone(), clock, core_config(config, &tls)).await {
+    let core = match VaultService::open(store.clone(), clock, core_config_of(shared)).await {
         Ok(core) => core,
         Err(error) => {
             // A store that is not closed can still hold the file when it is removed.
@@ -1401,7 +1470,7 @@ async fn make_vault(
             owner_label: owner_label.to_owned(),
             phrase: SecretString::new(phrase.expose_secret().to_owned()),
             kdf,
-            host_names: config.host_names.clone(),
+            host_names: shared.config.host_names.clone(),
         })
         .await;
     match created {
@@ -1417,7 +1486,7 @@ async fn make_vault(
 /// opens it again, **sealed** (no key derivation, so the way to the answer stays short). The first service is closed and
 /// must not be used again.
 async fn move_into_place(
-    config: &Config,
+    shared: &Shared,
     core: &VaultService,
     made: &mut Made,
 ) -> Result<VaultService, Failure> {
@@ -1448,7 +1517,6 @@ async fn move_into_place(
     made.vault_made = true;
     made.temp_made = temp_left;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let tls = TlsPaths::in_data_dir(&config.data_dir);
     let store = Store::open(
         OpenOptions {
             path: made.vault.clone(),
@@ -1461,7 +1529,7 @@ async fn move_into_place(
         tracing::error!(%error, "cannot open the new vault in its place");
         Failure::internal("the new vault cannot be opened")
     })?;
-    match VaultService::open(store.clone(), clock, core_config(config, &tls)).await {
+    match VaultService::open(store.clone(), clock, core_config_of(shared)).await {
         Ok(open) => Ok(open),
         Err(error) => {
             store.close().await;
@@ -1503,6 +1571,17 @@ fn put_in_place(temp: &Path, vault: &Path) -> io::Result<bool> {
     }
 }
 
+/// The core settings of the vault this setup makes.
+fn core_config_of(shared: &Shared) -> cerberus_core::CoreConfig {
+    match shared.target {
+        SetupTarget::Default => core_config(
+            &shared.config,
+            &TlsPaths::in_data_dir(&shared.config.data_dir),
+        ),
+        SetupTarget::Named { .. } => named_core_config(&shared.config),
+    }
+}
+
 fn from_core(error: &CoreError) -> Failure {
     match error {
         CoreError::Validation(problems) => Failure {
@@ -1522,6 +1601,170 @@ fn from_core(error: &CoreError) -> Failure {
     }
 }
 
+/// A named vault that waits for its first client (ADR-0036): its own throwaway setup listener, the router that the
+/// main listener serves under `/vaults/{name}` meanwhile, and the channel of the vault that the setup makes.
+///
+/// The setup does **not** run on the main listener: off loopback that one asks every connection for a client
+/// certificate, and a new device has none. So, as for the first vault of a server (DEC-SRV-3), the vault has a
+/// listener of its own with a throwaway self-signed certificate that is never stored; its pin is in the setup code, and
+/// so is its port. It serves `GET /v1/health` and `POST /v1/setup` of this vault and nothing else, and closes when the
+/// vault is made, removed, or the daemon stops.
+pub(crate) struct NamedSetup {
+    /// What the main listener serves under `/vaults/{name}` while the vault is not made: `GET /v1/health`, and `503` for
+    /// every other route.
+    pub router: axum::Router,
+    shared: Arc<Shared>,
+    accept: std::sync::Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl NamedSetup {
+    /// Stops accepting setups and closes the setup listener. A setup that is running finishes first. False when it
+    /// made the vault: the vault is on disk and the caller must take it (through `done`) instead of removing the folder.
+    pub async fn close(&self) -> bool {
+        let mut phase = self.shared.state.lock().await;
+        let created = *phase == Phase::Done;
+        if *phase == Phase::Waiting {
+            *phase = Phase::Closing;
+        }
+        drop(phase);
+        remove_file(&setup_code_path(&self.shared.config.data_dir));
+        self.stop_listening().await;
+        !created
+    }
+
+    /// Closes the setup listener (a connection that carries an answer keeps running to its end).
+    pub async fn stop_listening(&self) {
+        let handles = std::mem::take(
+            &mut *self
+                .accept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        close_listeners(handles).await;
+    }
+}
+
+/// Binds the setup listener of a named vault: every configured address, one port that the system picks. Gives the
+/// listeners and the port.
+async fn bind_setup(config: &Config) -> Result<(Vec<TcpListener>, u16), DaemonError> {
+    let mut listeners: Vec<TcpListener> = Vec::new();
+    let mut port = 0;
+    for ip in &config.bind {
+        match TcpListener::bind(SocketAddr::new(*ip, port)).await {
+            Ok(listener) => {
+                if port == 0 {
+                    port = listener.local_addr()?.port();
+                }
+                listeners.push(listener);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable => {
+                tracing::warn!(%ip, "address not available; skipped");
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if listeners.is_empty() {
+        return Err(DaemonError::Io(io::Error::from(
+            io::ErrorKind::AddrNotAvailable,
+        )));
+    }
+    Ok((listeners, port))
+}
+
+/// Makes a named vault wait for its first client: a one-time token, a throwaway certificate, a setup listener, and the
+/// setup code in `<vault dir>/setup-code` (mode 0600, replaced at each start). `ca` is the default vault: its CA signs the
+/// certificate of the client, so it must be unlocked when the setup runs (checked then). The vault folder must exist.
+/// Gives the setup and the channel that gets the vault (open, unlocked) when a client has made it.
+///
+/// # Errors
+/// [`DaemonError`] when the certificate, the token, the sockets or the code file cannot be had.
+pub(crate) async fn start_named_setup(
+    base: &Config,
+    name: &str,
+    ca: VaultService,
+    admin: Arc<AdminState>,
+    options: &ServeOptions,
+) -> Result<(NamedSetup, oneshot::Receiver<VaultService>), DaemonError> {
+    let config = base.for_vault(Some(name));
+    let code_path = setup_code_path(&config.data_dir);
+    remove_file(&code_path);
+    clean_strays(&config.data_dir);
+    let tls = bootstrap_tls(&leaf_names(&base.host_names), SystemClock.now())?;
+    let token = new_token()?;
+    let url = setup_url(base);
+    // The sockets first: a bind that fails leaves no code file behind.
+    let (listeners, port) = bind_setup(base).await?;
+    let code = encode_code(&url, &token, &tls.pin, Some((name, port)))
+        .map_err(|error| DaemonError::Io(io::Error::other(error)))?;
+    write_code_file(&code_path, &code)?;
+    drop(code);
+    let (done_tx, done_rx) = oneshot::channel();
+    let shared = Arc::new(Shared {
+        config,
+        target: SetupTarget::Named {
+            name: name.to_owned(),
+            ca,
+        },
+        admin,
+        token,
+        url,
+        kdf: options.setup_kdf,
+        pause: options.setup_pause,
+        clock: Stopwatch::start(),
+        last_warn: AtomicU64::new(0),
+        peers: std::sync::Mutex::new(HashMap::new()),
+        conns: std::sync::Mutex::new(HashMap::new()),
+        state: Arc::new(Mutex::new(Phase::Waiting)),
+        done: std::sync::Mutex::new(Some(done_tx)),
+        delivered: Notify::new(),
+        connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+    });
+    let accept = start_accepting(listeners, &tls, &shared);
+    tracing::warn!(
+        vault = name,
+        setup_port = port,
+        code_file = %code_path.display(),
+        "named vault has no vault file yet: waiting for its first client on its own setup port (open it in the firewall while the setup runs). Show the setup code with `cerberusd setup-code --vault {name}`"
+    );
+    Ok((
+        NamedSetup {
+            router: pending_router(Arc::clone(&shared)),
+            shared,
+            accept: std::sync::Mutex::new(accept),
+        },
+        done_rx,
+    ))
+}
+
+fn pending_router(shared: Arc<Shared>) -> axum::Router {
+    use axum::routing::get;
+    axum::Router::new()
+        .route("/v1/health", get(pending_health))
+        .fallback(pending_unavailable)
+        .with_state(shared)
+}
+
+fn to_axum(response: Response<Full<Bytes>>) -> axum::response::Response {
+    response.map(axum::body::Body::new)
+}
+
+async fn pending_health(
+    axum::extract::State(shared): axum::extract::State<Arc<Shared>>,
+    axum::Extension(conn): axum::Extension<cerberus_api::ConnInfo>,
+) -> axum::response::Response {
+    to_axum(health(&shared, peer_key(conn.peer.ip())))
+}
+
+async fn pending_unavailable() -> axum::response::Response {
+    to_axum(
+        Failure::new(
+            ErrorCode::Unavailable,
+            "no vault yet: this vault waits for its first client to create it, on its own setup port (see `cerberusd setup-code --vault <name>`)",
+        )
+        .into_response(),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "test code")]
 mod tests {
@@ -1529,13 +1772,34 @@ mod tests {
 
     #[test]
     fn a_code_has_the_prefix_and_decodes_to_url_token_and_pin() {
-        let code = encode_code("https://localhost:7373", "tok-en", "sha256/AAAA").unwrap();
+        let code = encode_code("https://localhost:7373", "tok-en", "sha256/AAAA", None).unwrap();
         let body = code.strip_prefix(SETUP_CODE_PREFIX).unwrap();
         let json = BASE64URL_NOPAD.decode(body.as_bytes()).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(value["url"], "https://localhost:7373");
         assert_eq!(value["token"], "tok-en");
         assert_eq!(value["pin"], "sha256/AAAA");
+        assert!(
+            value.get("vault").is_none(),
+            "the default code is unchanged"
+        );
+    }
+
+    #[test]
+    fn the_code_of_a_named_vault_carries_its_name() {
+        let code = encode_code(
+            "https://localhost:7373",
+            "tok-en",
+            "sha256/AAAA",
+            Some(("work", 40123)),
+        )
+        .unwrap();
+        let json = BASE64URL_NOPAD
+            .decode(code.strip_prefix(SETUP_CODE_PREFIX).unwrap().as_bytes())
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["vault"], "work");
+        assert_eq!(value["setup_port"], 40123);
     }
 
     #[test]
@@ -1568,6 +1832,7 @@ mod tests {
         );
         Arc::new(Shared {
             config,
+            target: SetupTarget::Default,
             admin: Arc::new(admin),
             token: Zeroizing::new("the-token".to_owned()),
             url: "https://localhost:7373".to_owned(),

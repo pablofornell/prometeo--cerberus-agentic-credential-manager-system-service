@@ -4,11 +4,16 @@ import { cx } from "./cx";
 import { Icon, type IconName } from "./Icon";
 
 /** `prod` is red with a triangle mark, so it reads without colour. Always the rightmost badge in a row. */
-export function EnvBadge({ env }: { env: Environment }) {
-  return <span className={cx("env", env)}>{env}</span>;
+export function EnvBadge({ env, name }: { env: Environment; /** The name of an `other` environment, shown instead of "other". */ name?: string | null }) {
+  const label = env === "other" && name ? name : env;
+  return (
+    <span className={cx("env", env)} title={label === env ? undefined : `${env}: ${name}`}>
+      {label}
+    </span>
+  );
 }
 
-export const ROLE_PRESETS = ["admin", "normal user", "read-only", "SAI user"] as const;
+export const ROLE_PRESETS = ["admin", "normal user", "read-only"] as const;
 
 interface RoleChipProps {
   role: string;

@@ -27,7 +27,8 @@ use cerberus_admin::error::{IpcError, IpcResult};
 use cerberus_admin::remote::{ADMIN_PROTOCOL, Gate, REMOTE_COMMANDS, counts_as_activity, gate};
 use cerberus_admin::rpc::{self, VaultStatusArgs, VaultUnlockArgs};
 use cerberus_admin::wire::{
-    AdminErrorBody, EVENTS_PATH, HELLO_PATH, HelloView, RPC_PREFIX, SESSION_PATH, SessionOpenedView,
+    AdminErrorBody, EVENTS_PATH, HELLO_PATH, HelloView, RPC_PREFIX, SESSION_PATH,
+    SessionOpenedView, VAULTS_PATH, VaultListView,
 };
 use cerberus_client::transport::{Request, Response};
 use cerberus_client::{ClientError, EventStream, PinnedHttps, WireSecret, zeroizing_body};
@@ -209,6 +210,34 @@ fn answer_error(status: u16, retry_after: Option<u32>, body: &[u8]) -> IpcError 
     };
     error.retry_after_seconds = retry_after;
     error
+}
+
+/// `GET /admin/v1/vaults` at the server root: the vaults of the server and whether this device is
+/// enrolled in each (ADR-0036). It needs only the client certificate of `http`, no session, so
+/// it also serves a staged import that has not been connected yet. `http` may carry the vault
+/// prefix of its profile: the request goes to the server root anyway.
+///
+/// # Errors
+/// `remote_unreachable`, `remote_pin_mismatch`, `remote_protocol_mismatch` (an answer that cannot
+/// be read, or a server without the vault list), `admin_cert_required`, or the error of the
+/// server.
+pub async fn list_vaults(http: &PinnedHttps) -> IpcResult<VaultListView> {
+    let response = http
+        .send_bearer(Request::get(VAULTS_PATH).at_server_root(), None)
+        .await
+        .map_err(|error| transport_error(&error))?;
+    let status = response.status();
+    let retry = response
+        .header("retry-after")
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    let body = response
+        .bytes_zeroizing(MAX_SMALL_ANSWER_BYTES)
+        .await
+        .map_err(|error| transport_error(&error))?;
+    if !(200..300).contains(&status) {
+        return Err(answer_error(status, retry, &body));
+    }
+    serde_json::from_slice(&body).map_err(|_| protocol_mismatch())
 }
 
 impl RemoteBackend {
@@ -539,6 +568,7 @@ impl RemoteBackend {
             path: SESSION_PATH,
             headers: Vec::new(),
             body: None,
+            at_root: false,
         };
         let sent = tokio::time::timeout(CLOSE_WAIT, self.http.send_bearer(request, Some(token)));
         match sent.await {
@@ -623,6 +653,7 @@ impl RemoteBackend {
             profile_id: self.profile.id.clone(),
             label: self.profile.label.clone(),
             url: self.profile.url.clone(),
+            vault: self.profile.vault.clone(),
             operator_id: self.profile.operator_id.clone(),
             not_after: ts(self.profile.not_after),
             server_state: link.server_state,

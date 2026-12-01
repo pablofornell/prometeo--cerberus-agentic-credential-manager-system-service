@@ -6,12 +6,13 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use cerberus_crypto::{CryptoError, KdfParams, RecoveryKey, SecretString, SlotKdf};
+use cerberus_crypto::{CryptoError, KdfParams, RecoveryKey, SecretString, SlotKdf, UsbKey};
 use cerberus_store::{KeySlotRow, SlotKind, header_mac, verify_header_mac};
-use cerberus_types::{KeySlotId, OperatorId, OperatorRole};
+use cerberus_types::{KeySlotId, OperatorId, OperatorRole, VaultId};
 
 use super::custody::{
-    OperatorInfo, RECOVERY_LABEL, blocking_raw, check_label, map_new_phrase_error, slot_set,
+    NewUsbKey, OperatorInfo, RECOVERY_LABEL, UsbKeyInfo, blocking_raw, check_label,
+    map_new_phrase_error, slot_set,
 };
 use super::events::CoreEvent;
 use super::integration::by_operator;
@@ -22,10 +23,14 @@ use crate::context::OperatorContext;
 use crate::error::CoreError;
 use cerberus_types::FieldProblem;
 
+/// Most USB key slots one vault holds. A bound, so a loop of "save key" cannot grow the file
+/// and the scan on the unlock screen stays short.
+const MAX_USB_KEYS: usize = 16;
+
 fn kdf_of(row: &KeySlotRow) -> Option<KdfParams> {
     match &row.material.kdf {
         SlotKdf::Argon2id(params) => Some(*params),
-        SlotKdf::HkdfSha256 => None,
+        SlotKdf::HkdfSha256 | SlotKdf::HkdfSha256Usb => None,
     }
 }
 
@@ -111,7 +116,7 @@ impl VaultService {
         phrase: SecretString,
     ) -> Result<OperatorId, CoreError> {
         let _gate = self.inner.gate.lock().await;
-        let guard = self.authorize(ctx, OperatorRole::Owner).await?;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
         check_label(&label)?;
         let rows = self.inner.store.key_slots().await?;
         if rows
@@ -164,7 +169,7 @@ impl VaultService {
         id: OperatorId,
     ) -> Result<(), CoreError> {
         let _gate = self.inner.gate.lock().await;
-        let guard = self.authorize(ctx, OperatorRole::Owner).await?;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
         if id == guard.session.operator_id {
             return Err(CoreError::Conflict);
         }
@@ -188,6 +193,7 @@ impl VaultService {
         let _gate = self.inner.gate.lock().await;
         let mut guard = self.unlocked_mut().await?;
         guard.session.authorize(ctx, OperatorRole::Owner)?;
+        guard.session.require_phrase()?;
         let rows = self.inner.store.key_slots().await?;
         let mut row = find_operator(&rows, &id)?;
         let mut set = slot_set(guard.vault_id, &rows)?;
@@ -231,6 +237,13 @@ impl VaultService {
         }
         let id = guard.session.operator_id;
         let rows = self.inner.store.key_slots().await?;
+        if rows
+            .iter()
+            .any(|row| row.id == id && row.kind == SlotKind::UsbKey)
+        {
+            // A USB key session has no phrase to change, like a recovery session.
+            return Err(CoreError::Conflict);
+        }
         let mut row = find_operator(&rows, &id)?;
         let params = match kdf.or_else(|| kdf_of(&row)) {
             Some(params) => params,
@@ -324,7 +337,7 @@ impl VaultService {
         ctx: &OperatorContext,
     ) -> Result<SecretString, CoreError> {
         let _gate = self.inner.gate.lock().await;
-        let guard = self.authorize(ctx, OperatorRole::Owner).await?;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
         let rows = self.inner.store.key_slots().await?;
         let mut set = slot_set(guard.vault_id, &rows)?;
         let old = set.recovery().map(|slot| slot.id);
@@ -356,5 +369,124 @@ impl VaultService {
             by_operator(EventType::RecoveryRotate, ctx).target("vault", guard.vault_id.to_string());
         self.audit(&guard, event).await;
         Ok(recovery.to_display())
+    }
+
+    /// The vault ID, read from the header, so it works while the vault is sealed. The desktop
+    /// names the key file of a USB stick with it (ADR-0035).
+    ///
+    /// # Errors
+    /// [`CoreError::NoVault`] before a vault exists, or a storage error.
+    pub async fn vault_id(&self) -> Result<VaultId, CoreError> {
+        if self.inner.kind.load(Ordering::SeqCst) == KIND_NO_VAULT {
+            return Err(CoreError::NoVault);
+        }
+        Ok(self.inner.store.header().await?.vault_id)
+    }
+
+    pub(super) async fn list_usb_keys_impl(&self) -> Result<Vec<UsbKeyInfo>, CoreError> {
+        if self.inner.kind.load(Ordering::SeqCst) == KIND_NO_VAULT {
+            return Err(CoreError::NoVault);
+        }
+        let rows = self.inner.store.key_slots().await?;
+        let mut keys: Vec<UsbKeyInfo> = rows
+            .into_iter()
+            .filter(|row| row.kind == SlotKind::UsbKey)
+            .map(|row| UsbKeyInfo {
+                id: row.id,
+                label: row.label,
+                created_at: row.created_at,
+                last_unlock_at: row.last_unlock_at,
+            })
+            .collect();
+        keys.sort_by_key(|key| (key.created_at, key.id));
+        Ok(keys)
+    }
+
+    pub(super) async fn add_usb_key_impl(
+        &self,
+        ctx: &OperatorContext,
+        label: String,
+    ) -> Result<NewUsbKey, CoreError> {
+        let _gate = self.inner.gate.lock().await;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
+        check_label(&label)?;
+        let rows = self.inner.store.key_slots().await?;
+        let existing: Vec<&KeySlotRow> = rows
+            .iter()
+            .filter(|row| row.kind == SlotKind::UsbKey)
+            .collect();
+        if existing.iter().any(|row| row.label == label) {
+            return Err(CoreError::Validation(vec![FieldProblem {
+                field: "label".to_owned(),
+                problem: "another USB key has this label".to_owned(),
+            }]));
+        }
+        if existing.len() >= MAX_USB_KEYS {
+            return Err(CoreError::Validation(vec![FieldProblem {
+                field: "label".to_owned(),
+                problem: "too many USB keys; remove one first".to_owned(),
+            }]));
+        }
+        let mut set = slot_set(guard.vault_id, &rows)?;
+        let id = KeySlotId::generate();
+        let key = UsbKey::generate()?;
+        set.add_usb_key(&guard.vmk, id, &key)?;
+        let material = set
+            .get(&id)
+            .map(|slot| slot.material.clone())
+            .ok_or(CoreError::Corrupt)?;
+        let now = self.inner.clock.now();
+        let row = KeySlotRow {
+            id,
+            kind: SlotKind::UsbKey,
+            label,
+            role: OperatorRole::Owner,
+            material,
+            created_at: now,
+            updated_at: now,
+            last_unlock_at: None,
+        };
+        let mut rows_after = rows;
+        rows_after.push(row.clone());
+        self.save_slots(&guard, &rows_after, &[&row], &[]).await?;
+        let event = by_operator(EventType::UsbKeyCreate, ctx).target("usb_key", id.to_string());
+        self.audit(&guard, event).await;
+        Ok(NewUsbKey {
+            id,
+            vault_id: guard.vault_id,
+            key,
+        })
+    }
+
+    pub(super) async fn remove_usb_key_impl(
+        &self,
+        ctx: &OperatorContext,
+        id: KeySlotId,
+    ) -> Result<(), CoreError> {
+        let _gate = self.inner.gate.lock().await;
+        let guard = self.authorize_phrase(ctx, OperatorRole::Owner).await?;
+        let rows = self.inner.store.key_slots().await?;
+        if !rows
+            .iter()
+            .any(|row| row.id == id && row.kind == SlotKind::UsbKey)
+        {
+            return Err(CoreError::NotFound);
+        }
+        if id == guard.session.operator_id {
+            // The session is this slot: approvals record it as the decider.
+            return Err(CoreError::Conflict);
+        }
+        let mut set = slot_set(guard.vault_id, &rows)?;
+        set.remove(&id).map_err(|_| CoreError::Conflict)?;
+        let rows_after: Vec<KeySlotRow> = rows.into_iter().filter(|row| row.id != id).collect();
+        self.save_slots(&guard, &rows_after, &[], &[id]).await?;
+        let event = by_operator(EventType::UsbKeyRemove, ctx).target("usb_key", id.to_string());
+        self.audit(&guard, event).await;
+        // The removed wrapped VMK must not stay in the -wal or in old pages: a checkpoint that
+        // truncates the log, as the sweeper does. A failure is logged; the slot is gone either way.
+        if let Err(error) = self.inner.store.truncate_wal().await {
+            tracing::warn!(%error, "could not truncate the WAL after a USB key was removed");
+        }
+        Ok(())
     }
 }

@@ -34,7 +34,7 @@ use tokio::task::JoinHandle;
 use crate::config::AppState;
 
 pub use errors::status_of;
-pub(crate) use routes::router;
+pub(crate) use routes::{router, vaults_router};
 pub use session::SessionId;
 use session::{Closed, NewSession, Refusal, Session, SessionTable};
 

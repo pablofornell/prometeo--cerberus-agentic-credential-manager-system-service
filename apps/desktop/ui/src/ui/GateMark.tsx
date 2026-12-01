@@ -45,7 +45,7 @@ const POOLS = [
  */
 export function GateMark({ size = 28, mode = "open", className }: GateMarkProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const clip = `${uid}-core`;
+  const mask = `${uid}-core`;
   const locked = mode === "locked";
   return (
     <svg
@@ -59,9 +59,11 @@ export function GateMark({ size = 28, mode = "open", className }: GateMarkProps)
     >
       {!locked && (
         <defs>
-          <clipPath id={clip}>
-            <circle cx="12" cy="12" r={CORE_R} />
-          </clipPath>
+          {/* A mask, not a clipPath: WebKit clips to the path of a clipPath without anti-aliasing, which left a jagged edge on
+              the core at 1x. A mask is composited with its soft edge. */}
+          <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+            <circle cx="12" cy="12" r={CORE_R} fill="#fff" />
+          </mask>
           {POOLS.map(({ color, x, y, r }) => (
             <radialGradient key={color} id={`${uid}-${color}`} gradientUnits="userSpaceOnUse" cx={pos(x)} cy={pos(y)} r={pos(r, 0)}>
               <stop className={`gate-mark__hue gate-mark__hue--${color}`} offset="0" stopOpacity="1" />
@@ -93,7 +95,7 @@ export function GateMark({ size = 28, mode = "open", className }: GateMarkProps)
       {locked ? (
         <circle cx="12" cy="12" r={CORE_R} fill="currentColor" />
       ) : (
-        <g clipPath={`url(#${clip})`}>
+        <g mask={`url(#${mask})`}>
           <circle className="gate-mark__base" cx="12" cy="12" r={CORE_R} />
           <g className="gate-mark__aurora">
             {POOLS.map(({ color }) => (

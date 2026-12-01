@@ -11,6 +11,8 @@ info:
     Rules for every route (see the ADRs in docs/adr/):
     - HTTPS with TLS 1.3 only. Plain HTTP and TLS 1.2 are refused (ADR-0023).
     - Every route except `GET /health` needs `Authorization: Bearer cvt_<agent_id>.<secret>` (ADR-0016).
+    - Every route here except `/vaults` is also served for each extra vault of a server under `/vaults/{name}/v1/...`
+      (ADR-0036); a token is valid only in its own vault.
     - Order of checks: IP rate limit (429) → token (401) → vault lock (423) → scope (403) → grants (404/403).
     - While the vault is locked, every route except `GET /health` returns 423 and no data (ADR-0008).
     - Every response has an `X-Request-Id` header (ADR-0015) and `Cache-Control: no-store`.
@@ -70,6 +72,30 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '423': { $ref: '#/components/responses/Locked' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /vaults:
+    get:
+      tags: [service]
+      operationId: listVaults
+      summary: The vaults of this server, with their lock state. Names and state only (ADR-0036).
+      description: |
+        A server has one default vault, at `/v1`, and may have more, each under `/vaults/{name}` (`/vaults/{name}/v1/...`,
+        `/vaults/{name}/mcp`). This route is at `/v1/vaults` only (never under a vault). It needs a token that is valid in
+        any vault of the server, and works while that vault is locked. The default vault comes first, then the named
+        vaults by name. `no_vault` is a named vault that waits for its first client.
+      responses:
+        '200':
+          description: "The vaults of this server: names and lock state, no secret."
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultListResponse' }
+              example: { vaults: [ { name: default, default: true, vault: unlocked }, { name: work, default: false, vault: locked } ] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/Internal' }
 
@@ -725,6 +751,23 @@ components:
         status: { type: string, const: ok }
         vault: { type: string, enum: [locked, unlocked] }
         version: { type: string }
+    VaultListItem:
+      type: object
+      additionalProperties: false
+      required: [name, default, vault]
+      properties:
+        name: { type: string, description: 'The vault name; `default` for the default vault.' }
+        default: { type: boolean }
+        vault: { type: string, description: '`locked`, `unlocked` or `no_vault`.' }
+        enrolled: { type: boolean, description: 'Only in the admin list: the device of the call is enrolled in this vault.' }
+    VaultListResponse:
+      type: object
+      additionalProperties: false
+      required: [vaults]
+      properties:
+        vaults:
+          type: array
+          items: { $ref: '#/components/schemas/VaultListItem' }
     StatusResponse:
       type: object
       additionalProperties: false

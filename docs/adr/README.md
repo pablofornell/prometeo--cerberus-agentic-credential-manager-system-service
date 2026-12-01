@@ -60,15 +60,17 @@ Related design documents:
 | ADR | Title | Plan reference | Status |
 |---|---|---|---|
 | [ADR-0034](0034-remote-backend-mode.md) | Remote backend mode — opt-in admin API on `cerberusd` for the desktop app | D1, D2, D3 (owner request, 2026-11-21) | Accepted (design; phase 2 in `../remote-mode-plan.md`) |
+| [ADR-0035](0035-usb-access-key.md) | USB access key — a random key on a USB stick as one more key slot, opt-in, local mode only | Owner request, 2026-12-01 | Accepted |
+| [ADR-0036](0036-multiple-vaults-per-server.md) | More than one vault per server — `/vaults/{name}` routes, one TLS identity, shared source limits, `cerberusd vault` | Owner request, 2026-12-01 | Accepted |
 
 ## Topic finder
 
 | Topic | ADRs |
 |---|---|
-| Key custody and crypto formats | 0005, 0009, 0012, 0013, 0014, 0026, 0033 |
-| Agent identity and access | 0004, 0016, 0017, 0018, 0019, 0030 |
+| Key custody and crypto formats | 0005, 0009, 0012, 0013, 0014, 0026, 0033, 0035 |
+| Agent identity and access | 0004, 0016, 0017, 0018, 0019, 0030, 0036 |
 | Agent-facing contract | 0008, 0015, 0020, 0021, 0028, 0029 |
-| Network and desktop boundary | 0001, 0003, 0023, 0034 |
-| Storage, expiry, backup | 0005, 0007, 0027, 0031 |
+| Network and desktop boundary | 0001, 0003, 0023, 0034, 0036 |
+| Storage, expiry, backup | 0005, 0007, 0027, 0031, 0036 |
 | Audit and logging | 0025, 0032 |
 | Code structure and tooling | 0002, 0010, 0011, 0012, 0022, 0024, 0034 |

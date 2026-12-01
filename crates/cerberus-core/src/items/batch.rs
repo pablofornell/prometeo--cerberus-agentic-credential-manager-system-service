@@ -47,6 +47,7 @@ fn meta_of(
         category: zs(&input.category),
         tags: input.tags.iter().map(|t| zs(t)).collect(),
         environment: input.environment,
+        environment_name: input.environment_name.as_deref().map(zs),
         target: input.target.as_deref().map(zs),
         created_by,
         max_uses: input.max_uses,

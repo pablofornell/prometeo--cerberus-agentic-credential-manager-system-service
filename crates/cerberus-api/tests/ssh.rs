@@ -55,6 +55,7 @@ async fn ssh_setup(fx: &Fixture) -> (ItemId, Vec<String>) {
                 category: "SSH key".to_owned(),
                 tags: vec![],
                 environment: Environment::Dev,
+                environment_name: None,
                 target: Some("build-01".to_owned()),
                 custom,
                 expires_at: None,

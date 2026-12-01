@@ -91,6 +91,103 @@ describe("connect to a remote server (local mode)", () => {
   });
 });
 
+describe("connect to a server with several vaults (ADR-0036)", () => {
+  const vaultList = (...items: [string, boolean | null][]) => ({
+    vaults: items.map(([name, enrolled]) => ({ name, is_default: name === "default", state: "unlocked", enrolled })),
+  });
+
+  async function stage(user: ReturnType<typeof userEvent.setup>, handlers: MockHandlers) {
+    renderApp({ state: "sealed", path: "/unlock", handlers: { ...unlockHandlers, ...handlers } });
+    await user.click(await screen.findByRole("button", { name: "Connect to a remote server" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to a remote server" });
+    await user.click(within(dialog).getByRole("button", { name: "Choose bundle file" }));
+    await within(dialog).findByText("Compare before you connect");
+    return dialog;
+  }
+
+  it("lists the vaults, preselects the one of the bundle and disables the one this device is not enrolled in", async () => {
+    const user = userEvent.setup();
+    const { handlers, calls } = spy(["remote_vaults", "remote_set_vault", "remote_activate"], {
+      remote_vaults: () => vaultList(["default", true], ["work", false]),
+      remote_activate: () => null,
+    });
+    const dialog = await stage(user, handlers);
+    const group = await within(dialog).findByRole("group", { name: "Vault on this server" });
+    expect(calls.remote_vaults).toEqual([{ profile: MOCK_PROFILE.id }]);
+    expect(within(group).getByRole("radio", { name: /Default vault/ })).toBeChecked();
+    const work = within(group).getByRole("radio", { name: /work/ });
+    expect(work).toBeDisabled();
+    expect(group).toHaveTextContent("This device is not enrolled in this vault: run cerberusd admin enroll --vault work on the server and import that bundle.");
+    expect(await axe(dialog)).toHaveNoViolations();
+    await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(calls.remote_activate).toHaveLength(1));
+    // The vault of the bundle was kept: nothing to store first.
+    expect(calls.remote_set_vault).toBeUndefined();
+  });
+
+  it("stores the vault that the person chose before it connects, when the device is enrolled in several", async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    const { handlers, calls } = spy(["remote_vaults", "remote_set_vault", "remote_activate", "remote_import_bundle"], {
+      remote_import_bundle: (_args, ctl) => {
+        ctl.staged = { ...MOCK_PROFILE, vault: "work", active: false };
+        return ctl.staged;
+      },
+      remote_vaults: () => vaultList(["default", true], ["work", true]),
+      remote_set_vault: () => {
+        order.push("set");
+        return { ...MOCK_PROFILE, vault: null };
+      },
+      remote_activate: () => {
+        order.push("activate");
+        return null;
+      },
+    });
+    const dialog = await stage(user, handlers);
+    // The bundle names the vault `work`, and the facts say so.
+    expect(within(dialog).getByTestId("remote-vault")).toHaveTextContent("work");
+    const group = await within(dialog).findByRole("group", { name: "Vault on this server" });
+    expect(within(group).getByRole("radio", { name: /work/ })).toBeChecked();
+    await user.click(within(group).getByRole("radio", { name: /Default vault/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(calls.remote_activate).toHaveLength(1));
+    expect(calls.remote_set_vault).toEqual([{ profile: MOCK_PROFILE.id, vault: "default" }]);
+    expect(order).toEqual(["set", "activate"]);
+  });
+
+  it("shows nothing extra for a server with one vault, or when the list cannot be read", async () => {
+    const user = userEvent.setup();
+    const one = await stage(user, { remote_vaults: () => vaultList(["default", true]) });
+    expect(within(one).queryByRole("group", { name: "Vault on this server" })).toBeNull();
+    expect(within(one).queryByTestId("remote-vault")).toBeNull();
+    await user.click(within(one).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("shows nothing extra when the server cannot list its vaults", async () => {
+    const user = userEvent.setup();
+    const { handlers, calls } = spy(["remote_vaults"], {
+      remote_vaults: () => {
+        throw mockError("remote_unreachable", "cannot reach the server");
+      },
+    });
+    const dialog = await stage(user, handlers);
+    await waitFor(() => expect(calls.remote_vaults).toHaveLength(1));
+    expect(within(dialog).queryByRole("group", { name: "Vault on this server" })).toBeNull();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Connect" })).toBeEnabled();
+  });
+
+  it("names the vault next to the server in the badge, the settings and the profile list", async () => {
+    const profile = { ...MOCK_PROFILE, vault: "work", active: true };
+    renderApp({ state: "unlocked", path: "/settings", remote: { vault: "work" }, profiles: [profile, { ...MOCK_PROFILE_2, vault: "lab" }] });
+    expect(await screen.findByTestId("remote-badge")).toHaveTextContent("Remote: build-server (work)");
+    const section = await screen.findByRole("region", { name: "Remote server" });
+    expect(await within(section).findByText("Connected to build-server (work)")).toBeInTheDocument();
+    expect(within(section).getByTestId("remote-vault")).toHaveTextContent("work");
+    expect(within(section).getByText("staging-box (lab)")).toBeInTheDocument();
+  });
+});
+
 describe("remote unlock", () => {
   it("offers the bound operator only, no recovery key, and connects to the open server vault", async () => {
     const user = userEvent.setup();

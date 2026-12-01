@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-vaults"
+description = "Enables the remote_vaults command without any pre-configured scope."
+commands.allow = ["remote_vaults"]
+
+[[permission]]
+identifier = "deny-remote-vaults"
+description = "Denies the remote_vaults command without any pre-configured scope."
+commands.deny = ["remote_vaults"]

@@ -37,6 +37,9 @@ pub struct Session {
     pub unlocked_at: Timestamp,
     /// True when the recovery key opened the vault.
     pub via_recovery: bool,
+    /// True when a USB key opened the vault (ADR-0035). Such a session cannot change credentials
+    /// or weaken protection: see [`Session::require_phrase`].
+    pub via_usb: bool,
 }
 
 /// Rank of a role: owner > operator > viewer (ADR-0009).
@@ -49,6 +52,22 @@ const fn rank(role: OperatorRole) -> u8 {
 }
 
 impl Session {
+    /// Refuses a session that a USB key opened. The stick is a credential that can be lost, and the
+    /// owner revokes it by removing its slot; so a session of the stick must not be able to make
+    /// a credential that outlives that removal (operators, USB keys, the recovery key, agent keys,
+    /// backups) or to weaken the protection (locking, TLS, the listen address). Those need a
+    /// session opened with a phrase (ADR-0035 point 6).
+    ///
+    /// # Errors
+    /// [`CoreError::PhraseRequired`] for a USB session.
+    pub fn require_phrase(&self) -> Result<(), CoreError> {
+        if self.via_usb {
+            Err(CoreError::PhraseRequired)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Checks that `ctx` belongs to this session and that the session role is at least `min`.
     /// The role comes from the session, not from `ctx`, so a stale context cannot keep an old role.
     ///

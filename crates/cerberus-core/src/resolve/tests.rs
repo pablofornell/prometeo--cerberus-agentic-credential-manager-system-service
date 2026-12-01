@@ -28,6 +28,8 @@ struct Spec {
     kind: ItemKind,
     role: Option<&'static str>,
     env: Environment,
+    /// Name of an `Other` environment.
+    env_name: Option<&'static str>,
     target: Option<&'static str>,
     desc: &'static str,
     tags: &'static [&'static str],
@@ -44,6 +46,7 @@ const fn spec(title: &'static str, ws: usize, kind: ItemKind, env: Environment, 
         kind,
         role: None,
         env,
+        env_name: None,
         target: None,
         desc: "",
         tags: &[],
@@ -158,6 +161,7 @@ fn build_by(specs: &[Spec], ws: &[WorkspaceMeta], agent_titles: &[&str]) -> Inde
             category: z("Other"),
             tags: s.tags.iter().map(|t| z(t)).collect(),
             environment: s.env,
+            environment_name: s.env_name.map(z),
             target: s.target.map(z),
             created_by: if agent_titles.contains(&s.title) {
                 CreatedBy::Agent(cerberus_types::AgentId::generate())
@@ -607,6 +611,88 @@ fn table_of_resolve_cases() {
     ];
     assert!(cases.len() >= 40, "{} cases", cases.len());
     let _ = (Other, Prod);
+    for (name, request, expect) in &cases {
+        check(name, &index, request, expect);
+    }
+}
+
+/// An `other` item with a name answers to that name (case and spelling of words aside), and a
+/// name that nothing carries finds nothing.
+#[test]
+fn a_named_other_environment_matches_the_name_an_agent_asks_for() {
+    let ws = workspaces();
+    let admin = |title, env, env_name, age| Spec {
+        role: Some("admin"),
+        env_name,
+        ..spec(title, 0, WebLogin, env, age)
+    };
+    let index = build(
+        &[
+            admin("Shop prod admin", Prod, None, 1),
+            admin("Shop qa admin", Other, Some("qa"), 2),
+            admin("Shop preprod admin", Other, Some("Pre-Prod"), 3),
+            admin("Shop unnamed other admin", Other, None, 4),
+        ],
+        &ws,
+    );
+    let ask = |env: Option<&str>| req("shop", env, Some("admin"));
+    let cases: Vec<(&str, ResolveRequest, Expect)> = vec![
+        ("the name", ask(Some("qa")), Best("Shop qa admin", 150)),
+        (
+            "any case, extra white space",
+            ask(Some("  QA ")),
+            Best("Shop qa admin", 150),
+        ),
+        (
+            "words of the name in another spelling",
+            ask(Some("pre prod")),
+            Best("Shop preprod admin", 150),
+        ),
+        (
+            "a known environment is still an exact match",
+            ask(Some("production")),
+            Best("Shop prod admin", 150),
+        ),
+        (
+            "other matches every other item, named or not",
+            ask(Some("other")),
+            Ambiguous(&[
+                "Shop qa admin",
+                "Shop preprod admin",
+                "Shop unnamed other admin",
+            ]),
+        ),
+        (
+            "a name nobody carries",
+            ask(Some("uat")),
+            NoMatch {
+                app_known: true,
+                envs: &[Prod, Other],
+                roles: &["admin"],
+                kinds: &[WebLogin],
+            },
+        ),
+        (
+            "an unnamed other item does not answer to a name",
+            ask(Some("unnamed")),
+            NoMatch {
+                app_known: true,
+                envs: &[Prod, Other],
+                roles: &["admin"],
+                kinds: &[WebLogin],
+            },
+        ),
+        (
+            "no environment: nothing is guessed",
+            ask(None),
+            Ambiguous(&[
+                "Shop prod admin",
+                "Shop qa admin",
+                "Shop preprod admin",
+                "Shop unnamed other admin",
+            ]),
+        ),
+    ];
     for (name, request, expect) in &cases {
         check(name, &index, request, expect);
     }

@@ -53,6 +53,8 @@ pub fn slot_rows(set: &KeySlotSet, now: Timestamp) -> Vec<KeySlotRow> {
             id: slot.id,
             kind: if slot.is_recovery() {
                 SlotKind::Recovery
+            } else if slot.is_usb_key() {
+                SlotKind::UsbKey
             } else {
                 SlotKind::Passphrase
             },

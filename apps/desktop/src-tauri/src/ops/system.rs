@@ -82,10 +82,10 @@ pub async fn settings_set(
 ) -> IpcResult<SettingsView> {
     check(window, "settings_set")?;
     if key != AUTOSTART_KEY && key != CONTENT_PROTECTION_KEY && key != RUSTDESK_PATH_KEY {
-        let (core, ctx) = state.operator().await?;
+        let (core, ctx) = state.phrase_operator().await?;
         return Ok(core.settings_set(&ctx, &key, value).await?.into());
     }
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     core.authorize_role(&ctx, CoreRole::Operator).await?;
     if key == RUSTDESK_PATH_KEY {
         let mut prefs = state.prefs();
@@ -139,7 +139,7 @@ pub async fn network_set_bind(
     port: u16,
 ) -> IpcResult<NetworkView> {
     check(window, "network_set_bind")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     core.authorize_role(&ctx, CoreRole::Owner).await?;
     let bind = parse_bind(&addrs)?;
     if port < 1024 {
@@ -208,7 +208,7 @@ pub async fn tls_load_custom(
     key_path: String,
 ) -> IpcResult<NetworkView> {
     check(window, "tls_load_custom")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     core.authorize_role(&ctx, CoreRole::Owner).await?;
     let chain_file = files::picked_file(state, "chain_path", &chain_path, MAX_PEM_BYTES)?;
     let key_file = files::picked_file(state, "key_path", &key_path, MAX_PEM_BYTES)?;
@@ -231,7 +231,7 @@ pub async fn tls_load_custom(
 /// the local CA chain again. Clients that pin the local CA match again.
 pub async fn tls_use_local_ca(state: &DesktopState, window: &str) -> IpcResult<NetworkView> {
     check(window, "tls_use_local_ca")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     core.authorize_role(&ctx, CoreRole::Owner).await?;
     core.tls_custom_clear(&ctx).await?;
     state.apply_tls(&core).await?;
@@ -241,7 +241,7 @@ pub async fn tls_use_local_ca(state: &DesktopState, window: &str) -> IpcResult<N
 /// `backup_create`: operator. Writes a new file.
 pub async fn backup_create(state: &DesktopState, window: &str, dest: String) -> IpcResult<()> {
     check(window, "backup_create")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.phrase_operator().await?;
     let dest = files::new_file("dest", &dest)?;
     core.backup_create(&ctx, &dest).await?;
     Ok(())

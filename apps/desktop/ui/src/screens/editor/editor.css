@@ -1,5 +1,7 @@
 /* Item editor (screen 5). Prefix ed- keeps these rules away from other screens. Tokens only. */
 .ed-layout { display: grid; grid-template-columns: minmax(0, 1fr) 408px; gap: var(--s-6); align-items: start; }
+/* On a wide window the form stops at a comfortable line length and the side column stays next to it. */
+@media (min-width: 1600px) { .ed-layout { grid-template-columns: minmax(0, 1008px) 408px; justify-content: center; } }
 .ed-formcol { display: grid; gap: var(--s-5); min-width: 0; }
 .ed-editing, .secondary.ed-editing { margin: 0 0 -10px; font-size: var(--t-title-lg-size); line-height: var(--t-title-lg-line); font-weight: 600; letter-spacing: var(--t-display-track); color: var(--c-text-primary); overflow-wrap: anywhere; }
 
@@ -25,6 +27,8 @@
 .ed-kinds label:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
 .ed-kinds label:has(input:disabled):hover { border-color: var(--hair); color: var(--c-text-secondary); }
 
+.ed-envs-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.ed-env-name { width: 200px; height: 40px; }
 .ed-envs { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .ed-envs label { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 40px; padding: var(--s-1) var(--s-3); border-radius: var(--r-sm); border: 1px solid var(--hair-ctl); background: var(--c-bg-canvas); cursor: pointer; color: var(--c-text-secondary);
   transition: background-color var(--d-fast) var(--ease-standard), border-color var(--d-fast) var(--ease-standard); }

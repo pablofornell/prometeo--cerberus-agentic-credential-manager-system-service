@@ -22,6 +22,7 @@ mod recovery;
 mod secret;
 mod slots;
 mod token;
+mod usbkey;
 
 #[cfg(test)]
 mod tests;
@@ -31,8 +32,9 @@ pub use envelope::{
 };
 pub use error::CryptoError;
 pub use kdf::{
-    ARGON2_VERSION, KdfParams, KdfTuning, RECOVERY_KEK_INFO, derive_passphrase_kek,
-    derive_recovery_kek, normalize_phrase, total_ram_bytes, tune_kdf,
+    ARGON2_VERSION, KdfParams, KdfTuning, RECOVERY_KEK_INFO, USB_KEY_KEK_INFO,
+    derive_passphrase_kek, derive_recovery_kek, derive_usb_kek, normalize_phrase, total_ram_bytes,
+    tune_kdf,
 };
 pub use keytree::{KeyTree, labels, new_dek, unwrap_dek, wrap_dek};
 pub use mac::{
@@ -46,14 +48,15 @@ pub use phrase::{
 pub use recovery::{RECOVERY_PREFIX, RecoveryKey};
 pub use secret::{Key32, SecretBytes, SecretString, Vmk};
 pub use slots::{
-    KDF_ARGON2ID, KDF_HKDF_SHA256, KIND_PASSPHRASE, KIND_RECOVERY, KeySlot, KeySlotSet, SlotKdf,
-    SlotMaterial, create_passphrase_slot, create_recovery_slot, open_passphrase_slot,
-    open_recovery_slot,
+    KDF_ARGON2ID, KDF_HKDF_SHA256, KIND_PASSPHRASE, KIND_RECOVERY, KIND_USB_KEY, KeySlot,
+    KeySlotSet, SlotKdf, SlotMaterial, create_passphrase_slot, create_recovery_slot,
+    create_usb_key_slot, open_passphrase_slot, open_recovery_slot, open_usb_key_slot,
 };
 pub use token::{
     ParsedToken, TOKEN_HASH_LABEL, TOKEN_PREFIX, TOKEN_SECRET_CHARS, TokenSecret, parse_token,
     token_hash,
 };
+pub use usbkey::{USB_KEY_PREFIX, UsbKey};
 
 /// Version of this crate, taken from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

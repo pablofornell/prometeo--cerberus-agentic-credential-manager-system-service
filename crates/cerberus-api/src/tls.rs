@@ -1113,6 +1113,19 @@ impl CaIssuer for LocalCaIssuer {
     }
 }
 
+/// Makes the CA that the vault file of an **extra** vault needs by schema, and nothing else: no leaf,
+/// no file. A server has one TLS identity, the CA and leaf of its default vault (ADR-0036 point 2),
+/// so the CA of an extra vault is never served, never pinned and never used to sign a certificate.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnservedCaIssuer;
+
+impl CaIssuer for UnservedCaIssuer {
+    fn issue_ca(&self, vault_id: &VaultId, now: Timestamp) -> Result<IssuedCa, CoreError> {
+        let ca = LocalCa::create(vault_id, now).map_err(|e| issue_error(&e))?;
+        ca.to_issued().map_err(|e| issue_error(&e))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

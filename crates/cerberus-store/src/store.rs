@@ -875,7 +875,7 @@ mod tests {
 
         let store = Store::open(options(&path, false), clock).await.unwrap();
         let pool = &store.pool;
-        assert_eq!(count(pool, "PRAGMA user_version").await, 2);
+        assert_eq!(count(pool, "PRAGMA user_version").await, schema_version());
         assert_eq!(count(pool, "PRAGMA foreign_keys").await, 1);
         assert_eq!(count(pool, "SELECT count(*) FROM item_versions").await, 2);
         assert_eq!(count(pool, "SELECT count(*) FROM access_requests").await, 2);
@@ -959,6 +959,167 @@ mod tests {
         store.close().await;
     }
 
+    /// ADR-0035: migration 0003 rebuilds `key_slots` to allow the kind `usb_key`. An old (version 2)
+    /// vault keeps every slot (rowid included) and the `decided_by` value of an access request, the
+    /// recovery slot stays unique, and a second run of the file changes nothing.
+    #[tokio::test]
+    async fn migration_0003_allows_usb_key_slots_and_keeps_every_slot() {
+        const PASSPHRASE: &str = "INSERT INTO key_slots (rowid, id, kind, label, role, kdf_alg, \
+            argon2_version, m_cost_kib, t_cost, p_cost, salt, wrapped_vmk, created_at, updated_at) \
+            VALUES (?1, ?2, 'passphrase', 'L', 'owner', 'argon2id', 19, 19456, 1, 1, zeroblob(32), \
+            x'0102', 1, 1)";
+        const HKDF: &str = "INSERT INTO key_slots (rowid, id, kind, label, role, kdf_alg, salt, \
+            wrapped_vmk, created_at, updated_at) \
+            VALUES (?1, ?2, ?3, 'L', ?4, 'hkdf-sha256', zeroblob(32), x'0102', 1, 1)";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.cerberus");
+        let clock = Arc::new(ManualClock::new(t0()));
+        let second = migrations_dir(2, None);
+        let v2 = Migrator::new(second.path()).await.unwrap();
+        let store = Store::open_with(options(&path, true), clock.clone(), &v2)
+            .await
+            .unwrap();
+        sqlx::query(PASSPHRASE)
+            .bind(5_i64)
+            .bind("slot-p")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        sqlx::query(HKDF)
+            .bind(8_i64)
+            .bind("slot-r")
+            .bind("recovery")
+            .bind("owner")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO items (id, kind, created_at, updated_at, current_version, meta_ct) \
+             VALUES ('item-a', 'note', 1, 1, 1, x'00')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        rows_on_item(&store.pool, "item-a").await;
+        sqlx::query("UPDATE access_requests SET decided_by = 'slot-p'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let refused = sqlx::query(HKDF)
+            .bind(9_i64)
+            .bind("slot-u")
+            .bind("usb_key")
+            .bind("owner")
+            .execute(&store.pool)
+            .await;
+        assert!(refused.is_err(), "version 2 has no usb_key kind");
+        store.close().await;
+
+        let store = Store::open(options(&path, false), clock).await.unwrap();
+        let pool = &store.pool;
+        assert_eq!(count(pool, "PRAGMA user_version").await, schema_version());
+        assert_eq!(count(pool, "PRAGMA foreign_keys").await, 1);
+        assert_eq!(
+            count(
+                pool,
+                "SELECT count(*) FROM key_slots WHERE (rowid, id, kind) IN \
+                 (VALUES (5, 'slot-p', 'passphrase'), (8, 'slot-r', 'recovery'))"
+            )
+            .await,
+            2
+        );
+        assert_eq!(count(pool, "SELECT count(*) FROM key_slots").await, 2);
+        assert_eq!(
+            count(
+                pool,
+                "SELECT count(*) FROM access_requests WHERE decided_by = 'slot-p'"
+            )
+            .await,
+            1,
+            "the decider of a request survives the rebuild"
+        );
+        assert_eq!(
+            count(
+                pool,
+                "SELECT count(*) FROM sqlite_master WHERE name IN ('key_slots_new', \
+                 'key_slots_one_recovery')"
+            )
+            .await,
+            1
+        );
+        assert!(
+            path.with_file_name("vault.cerberus.pre-migrate-v2")
+                .exists(),
+            "the copy of version 2 is written first"
+        );
+
+        // Any number of USB key slots, owner only.
+        for (rowid, id) in [(9_i64, "slot-u1"), (10, "slot-u2")] {
+            sqlx::query(HKDF)
+                .bind(rowid)
+                .bind(id)
+                .bind("usb_key")
+                .bind("owner")
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+        let viewer = sqlx::query(HKDF)
+            .bind(11_i64)
+            .bind("slot-u3")
+            .bind("usb_key")
+            .bind("viewer")
+            .execute(pool)
+            .await;
+        assert!(viewer.is_err(), "a USB key slot is always owner");
+        let second_recovery = sqlx::query(HKDF)
+            .bind(12_i64)
+            .bind("slot-r2")
+            .bind("recovery")
+            .bind("owner")
+            .execute(pool)
+            .await;
+        assert!(second_recovery.is_err(), "one recovery slot only");
+        let bogus = sqlx::query(HKDF)
+            .bind(13_i64)
+            .bind("slot-x")
+            .bind("bogus")
+            .bind("owner")
+            .execute(pool)
+            .await;
+        assert!(bogus.is_err(), "the kind is still checked");
+
+        // A second run (a crash before the bookkeeping row) keeps the data as it is.
+        let again = MIGRATOR.iter().find(|m| m.version == 3).unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        sqlx::raw_sql(again.sql.clone())
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(count(pool, "SELECT count(*) FROM key_slots").await, 4);
+        assert_eq!(
+            count(
+                pool,
+                "SELECT count(*) FROM sqlite_master WHERE name = 'key_slots_one_recovery'"
+            )
+            .await,
+            1
+        );
+        assert!(
+            sqlx::query(HKDF)
+                .bind(12_i64)
+                .bind("slot-r2")
+                .bind("recovery")
+                .bind("owner")
+                .execute(pool)
+                .await
+                .is_err(),
+            "one recovery slot still"
+        );
+        store.close().await;
+    }
+
     /// A version 1 vault file with a header (a backup needs one) and one item.
     async fn v1_vault(path: &Path, clock: Arc<ManualClock>) {
         let first = migrations_dir(1, None);
@@ -1011,7 +1172,10 @@ mod tests {
         let first_bytes = std::fs::read(&first).unwrap();
 
         let store = Store::open(options(&path, false), clock).await.unwrap();
-        assert_eq!(count(&store.pool, "PRAGMA user_version").await, 2);
+        assert_eq!(
+            count(&store.pool, "PRAGMA user_version").await,
+            schema_version()
+        );
         assert_eq!(count(&store.pool, "SELECT count(*) FROM items").await, 1);
         store.close().await;
         assert_eq!(
@@ -1050,7 +1214,10 @@ mod tests {
         assert!(moved.is_some(), "the migrated vault was moved aside");
         assert_eq!(probe(&path).await.unwrap().user_version, 1);
         let store = Store::open(options(&path, false), clock).await.unwrap();
-        assert_eq!(count(&store.pool, "PRAGMA user_version").await, 2);
+        assert_eq!(
+            count(&store.pool, "PRAGMA user_version").await,
+            schema_version()
+        );
         assert_eq!(count(&store.pool, "SELECT count(*) FROM items").await, 1);
         store.close().await;
         assert!(

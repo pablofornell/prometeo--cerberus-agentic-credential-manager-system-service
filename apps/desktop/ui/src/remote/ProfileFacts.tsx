@@ -11,6 +11,8 @@ const SOON_DAYS = 14;
 interface ProfileFactsProps {
   label: string;
   url: string;
+  /** The named vault of the server that the profile is for. Nothing is shown for the default vault. */
+  vault?: string | null;
   operator: string;
   notAfter: string;
   /** The pin and hash to compare with `cerberusd status`. Shown at import and in Settings. */
@@ -22,7 +24,7 @@ interface ProfileFactsProps {
 const formatDate = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
 /** What the person checks of a remote profile. The labels are the ones `cerberusd status` prints (`CA pin`, `CA SHA-256`). */
-export function ProfileFacts({ label, url, operator, notAfter, caPin, caSha256, serverVersion }: ProfileFactsProps) {
+export function ProfileFacts({ label, url, vault, operator, notAfter, caPin, caSha256, serverVersion }: ProfileFactsProps) {
   const t = useScreenT(messages);
   const now = useNow(60_000);
   const days = Math.floor((new Date(notAfter).getTime() - now) / DAY_MS);
@@ -34,6 +36,12 @@ export function ProfileFacts({ label, url, operator, notAfter, caPin, caSha256, 
       <dd>{label}</dd>
       <dt>{t("fact.url")}</dt>
       <dd className="mono">{url}</dd>
+      {vault && (
+        <>
+          <dt>{t("fact.vault")}</dt>
+          <dd className="mono" data-testid="remote-vault">{vault}</dd>
+        </>
+      )}
       {caPin && (
         <>
           <dt>{t("fact.pin")}</dt>

@@ -3,21 +3,21 @@ import { describe, expect, it } from "vitest";
 import { GateMark } from "./GateMark";
 
 describe("GateMark", () => {
-  it("draws three solid rings in the ink color, with no blur, glow or mask", () => {
+  it("draws three solid rings in the ink color, with no blur or glow", () => {
     const { container } = render(<GateMark size={120} />);
     const rings = Array.from(container.querySelectorAll("circle.gate-mark__ring"));
     expect(rings).toHaveLength(3);
     // No band or gradient on any ring: all three are plain currentColor.
     expect(rings.map((c) => c.getAttribute("stroke"))).toEqual(["currentColor", "currentColor", "currentColor"]);
-    expect(container.querySelector("filter, mask, feGaussianBlur")).toBeNull();
+    expect(container.querySelector("filter, feGaussianBlur")).toBeNull();
   });
 
-  it("open puts the spectrum in the core, a crisp disc clipped to its edge; locked is flat and monochrome", () => {
+  it("open puts the spectrum in the core, a crisp disc masked to its edge; locked is flat and monochrome", () => {
     const { container, rerender } = render(<GateMark mode="open" />);
-    // The core is clipped to a disc, so the colors never spill past its edge.
-    const clip = container.querySelector("clipPath");
+    // The core is masked to a disc, so the colors never spill past its edge.
+    const clip = container.querySelector("mask");
     expect(clip).not.toBeNull();
-    const clipped = container.querySelector(`g[clip-path="url(#${clip?.id})"]`);
+    const clipped = container.querySelector(`g[mask="url(#${clip?.id})"]`);
     expect(clipped).not.toBeNull();
     // All five spectrum colors are present at once, each a radial pool fading to transparent, colored by the
     // --c-spectrum-* tokens through gate-mark.css, never by hex or inline style.
@@ -31,13 +31,13 @@ describe("GateMark", () => {
     const hues = Array.from(container.querySelectorAll("stop")).map((s) => /gate-mark__hue--(\w+)/.exec(s.getAttribute("class") ?? "")?.[1]);
     expect(new Set(hues)).toEqual(new Set(["red", "amber", "green", "blue", "violet"]));
     expect(container.querySelector("stop[stop-color], style")).toBeNull();
-    // The aurora circles are drawn inside the clip; each is painted by one of the gradients.
+    // The aurora circles are drawn inside the mask; each is painted by one of the gradients.
     const fills = Array.from(clipped?.querySelectorAll(".gate-mark__aurora circle") ?? []).map((c) => c.getAttribute("fill"));
     expect(fills).toHaveLength(5);
     expect(fills.every((f) => /^url\(#/.test(f ?? ""))).toBe(true);
 
     rerender(<GateMark mode="locked" />);
-    expect(container.querySelector("radialGradient, linearGradient, clipPath, defs")).toBeNull();
+    expect(container.querySelector("radialGradient, linearGradient, mask, defs")).toBeNull();
     const core = container.querySelector("circle:not(.gate-mark__ring)");
     expect(core).toHaveAttribute("fill", "currentColor");
     expect(Array.from(container.querySelectorAll("circle.gate-mark__ring")).map((c) => c.getAttribute("stroke"))).toEqual([
@@ -56,7 +56,7 @@ describe("GateMark", () => {
     expect(innerEdge - core).toBeGreaterThan(0.5);
   });
 
-  it("gives every instance its own gradient and clip ids", () => {
+  it("gives every instance its own gradient and mask ids", () => {
     const { container } = render(
       <>
         <GateMark />
@@ -68,7 +68,7 @@ describe("GateMark", () => {
     expect(new Set(ids).size).toBe(12);
     // Every url(#id) reference resolves to an id of the same instance.
     const refs = Array.from(container.querySelectorAll("*")).flatMap((el) =>
-      ["fill", "clip-path"].flatMap((attr) => /^url\(#(.+)\)$/.exec(el.getAttribute(attr) ?? "")?.slice(1) ?? []),
+      ["fill", "mask"].flatMap((attr) => /^url\(#(.+)\)$/.exec(el.getAttribute(attr) ?? "")?.slice(1) ?? []),
     );
     expect(refs.length).toBeGreaterThan(0);
     for (const r of refs) expect(ids).toContain(r);

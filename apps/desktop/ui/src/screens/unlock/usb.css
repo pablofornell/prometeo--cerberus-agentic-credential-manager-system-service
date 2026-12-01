@@ -1,0 +1,23 @@
+/* The USB key offer on the unlock card (ADR-0035). The slot has the height of one card from the first paint, so the
+   phrase field under it never moves: a stick plugged in or pulled out only changes what is inside the card. */
+.unlock-screen .usb-slot { display: grid; gap: var(--s-2); }
+.unlock-screen .usb-card {
+  display: flex; align-items: center; gap: var(--s-3); min-height: calc(var(--ctl-lg) + var(--s-6)); padding: var(--s-3);
+  border: 1px dashed var(--c-line-mid); border-radius: var(--r-sm); background: transparent; color: var(--c-text-muted);
+}
+.unlock-screen .usb-card.found { border-style: solid; border-color: var(--c-line-mid); background: var(--c-bg-sunken); color: var(--c-text-primary); }
+.unlock-screen .usb-card.bad { border-color: var(--c-danger-fg); }
+.unlock-screen .usb-ico { flex: none; color: var(--c-text-muted); }
+.unlock-screen .usb-card.found .usb-ico { color: var(--c-text-primary); }
+.unlock-screen .usb-text { flex: 1; min-width: 0; margin: 0; display: grid; gap: var(--s-0_5); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); text-wrap: balance; }
+.unlock-screen .usb-text b { font-weight: 600; overflow-wrap: anywhere; }
+.unlock-screen .usb-text span { color: var(--c-text-secondary); overflow-wrap: anywhere; }
+.unlock-screen .usb-card.bad .usb-text span, .unlock-screen .usb-card.bad p.usb-text { color: var(--c-danger-fg); }
+.unlock-screen .usb-card .btn { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .unlock-screen .usb-card { transition: border-color 0.2s ease, background-color 0.2s ease; }
+}
+@media (max-width: 420px) {
+  .unlock-screen .usb-card.found { flex-wrap: wrap; }
+  .unlock-screen .usb-card.found .btn { width: 100%; justify-content: center; }
+}

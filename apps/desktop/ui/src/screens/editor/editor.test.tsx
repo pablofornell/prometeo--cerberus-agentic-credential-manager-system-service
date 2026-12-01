@@ -80,6 +80,61 @@ describe("item editor: new item", () => {
     await waitFor(() => expect(fake.calls.created[0]?.role_label).toBe("release bot"));
   });
 
+  it("asks for the name of an other environment, focuses it, and sends it", async () => {
+    const { fake } = open("/editor/new");
+    await form();
+    expect(screen.queryByLabelText("Environment name")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "other" }));
+    const name = screen.getByLabelText("Environment name");
+    expect(name).toHaveFocus();
+    expect(name).toHaveAttribute("placeholder", "qa, uat, preprod…");
+    await userEvent.type(name, "  Pre   Prod ");
+    expect(await screen.findByText(/environment: "Pre Prod"/, { selector: "pre" })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Title"), "Fake");
+    await pickWorkspace();
+    await userEvent.type(screen.getByLabelText("Password"), "fake-password-0000");
+    await userEvent.type(screen.getByLabelText("Username"), "u");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(fake.calls.created).toHaveLength(1));
+    expect(fake.calls.created[0]).toMatchObject({ environment: "other", environment_name: "Pre Prod" });
+  });
+
+  it("sends no name for another environment, even after one was typed", async () => {
+    const { fake } = open("/editor/new");
+    await form();
+    await userEvent.click(screen.getByRole("radio", { name: "other" }));
+    await userEvent.type(screen.getByLabelText("Environment name"), "qa");
+    await userEvent.click(screen.getByRole("radio", { name: "prod" }));
+    expect(screen.queryByLabelText("Environment name")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Title"), "Fake");
+    await pickWorkspace();
+    await userEvent.type(screen.getByLabelText("Password"), "fake-password-0000");
+    await userEvent.type(screen.getByLabelText("Username"), "u");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(fake.calls.created).toHaveLength(1));
+    expect(fake.calls.created[0]).toMatchObject({ environment: "prod", environment_name: null });
+  });
+
+  it.each([
+    ["prod", "That is one of the buttons: pick it there."],
+    ["a/b", "Use letters, digits, - and _ only."],
+    ["x".repeat(33), "Use at most 32 characters."],
+    ["--", "Use at least one letter or digit."],
+  ])("refuses the environment name %j before any IPC call", async (bad, problem) => {
+    const { fake } = open("/editor/new");
+    await form();
+    await userEvent.click(screen.getByRole("radio", { name: "other" }));
+    await userEvent.type(screen.getByLabelText("Environment name"), bad);
+    await userEvent.type(screen.getByLabelText("Title"), "Fake");
+    await pickWorkspace();
+    await userEvent.click(saveButton());
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Environment name")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("Environment name")).toHaveFocus();
+    expect(screen.getByLabelText("Environment name")).toHaveAccessibleDescription(problem);
+    expect(fake.calls.created).toHaveLength(0);
+  });
+
   it("local check: an empty title and workspace stop the save, count in the banner and focus the title", async () => {
     const { fake } = open("/editor/new");
     await form();
@@ -345,6 +400,18 @@ describe("item editor: edit", () => {
     await userEvent.click(saveButton());
     await waitFor(() => expect(fake.calls.updated).toHaveLength(1));
     expect(fake.calls.updated[0]?.input).toMatchObject({ custom: { cluster: "billing-staging" }, payload: { kind: "keep" } });
+  });
+
+  it("shows the name of an other environment when editing, and sends it back", async () => {
+    const { fake } = open("/editor/it-runbook");
+    await screen.findByDisplayValue("Release runbook");
+    expect(screen.getByRole("radio", { name: "other" })).toBeChecked();
+    expect(screen.getByLabelText("Environment name")).toHaveValue("preprod");
+    await userEvent.clear(screen.getByLabelText("Environment name"));
+    await userEvent.type(screen.getByLabelText("Environment name"), "uat");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(fake.calls.updated).toHaveLength(1));
+    expect(fake.calls.updated[0]?.input).toMatchObject({ environment: "other", environment_name: "uat" });
   });
 
   it("keeps the current ssh key and its host details", async () => {

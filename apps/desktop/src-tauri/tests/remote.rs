@@ -891,6 +891,23 @@ async fn the_generated_command_arms_forward_check_the_label_and_refuse_local_onl
         code(Dispatch::lease_revoke_all(&state, MAIN).await),
         "remote_unsupported"
     );
+    // ADR-0035: a USB key stays on this desktop, so every USB command is local only.
+    assert_eq!(
+        code(Dispatch::vault_unlock_usb(&state, MAIN, "x".to_owned()).await),
+        "remote_unsupported"
+    );
+    assert_eq!(
+        code(Dispatch::usb_key_scan(&state, MAIN).await),
+        "remote_unsupported"
+    );
+    assert_eq!(
+        code(Dispatch::usb_key_create(&state, MAIN, "x".to_owned(), "y".to_owned()).await),
+        "remote_unsupported"
+    );
+    assert_eq!(
+        code(Dispatch::usb_key_list(&state, "evil").await),
+        "window_not_allowed"
+    );
     state.shutdown().await;
 
     // Local mode: the same arms call `ops`.

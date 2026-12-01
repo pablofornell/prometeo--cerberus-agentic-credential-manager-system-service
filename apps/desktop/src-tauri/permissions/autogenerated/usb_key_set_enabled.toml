@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-key-set-enabled"
+description = "Enables the usb_key_set_enabled command without any pre-configured scope."
+commands.allow = ["usb_key_set_enabled"]
+
+[[permission]]
+identifier = "deny-usb-key-set-enabled"
+description = "Denies the usb_key_set_enabled command without any pre-configured scope."
+commands.deny = ["usb_key_set_enabled"]

@@ -47,7 +47,7 @@ pub use backoff::{
     FREE_UNLOCK_FAILURES, MAX_UNLOCK_WAIT_SECONDS, seconds_until_retry, unlock_wait_seconds,
 };
 pub use ca::{CaIssuer, IssuedCa, TLS_CUSTOM_SETTING, TlsCaMaterial, TlsCustomMaterial};
-pub use custody::{CreatedVault, KeyCustody, NewVault, OperatorInfo};
+pub use custody::{CreatedVault, KeyCustody, NewUsbKey, NewVault, OperatorInfo, UsbKeyInfo};
 pub use events::{CoreConfig, CoreEvent, OsEvent, OsEventSink, OsLockEvents};
 pub use integration::{AdminAudit, AdminEventKind, SessionCloseReason};
 pub use state::Session;
@@ -333,6 +333,21 @@ impl VaultService {
         Ok(guard)
     }
 
+    /// As [`Self::authorize`], and the session must not be one that a USB key opened
+    /// ([`Session::require_phrase`], ADR-0035 point 6).
+    ///
+    /// # Errors
+    /// As [`Self::authorize`], and [`CoreError::PhraseRequired`].
+    pub(crate) async fn authorize_phrase(
+        &self,
+        ctx: &OperatorContext,
+        min: OperatorRole,
+    ) -> Result<RwLockReadGuard<'_, Unlocked>, CoreError> {
+        let guard = self.authorize(ctx, min).await?;
+        guard.session.require_phrase()?;
+        Ok(guard)
+    }
+
     /// The status view.
     pub async fn status(&self) -> VaultStatus {
         let now = self.inner.clock.now();
@@ -377,7 +392,7 @@ impl VaultService {
             .find(|row| row.id == operator)
             .and_then(|row| match row.material.kdf {
                 SlotKdf::Argon2id(params) => Some(params),
-                SlotKdf::HkdfSha256 => None,
+                SlotKdf::HkdfSha256 | SlotKdf::HkdfSha256Usb => None,
             })
     }
 

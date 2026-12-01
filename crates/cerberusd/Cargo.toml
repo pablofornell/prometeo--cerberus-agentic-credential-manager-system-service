@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+axum.workspace = true
 cerberus-admin.workspace = true
 cerberus-api.workspace = true
 cerberus-core.workspace = true

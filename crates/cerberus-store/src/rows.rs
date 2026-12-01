@@ -44,6 +44,8 @@ pub struct HeaderRow {
 pub enum SlotKind {
     Passphrase,
     Recovery,
+    /// A key kept on a USB drive (ADR-0035).
+    UsbKey,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,6 +289,7 @@ impl KeySlotRow {
                 SlotKdf::Argon2id(KdfParams::new(m, t, p).map_err(|_| StoreError::Corrupt)?)
             }
             (SlotKind::Recovery, "hkdf-sha256") => SlotKdf::HkdfSha256,
+            (SlotKind::UsbKey, "hkdf-sha256") => SlotKdf::HkdfSha256Usb,
             _ => return Err(StoreError::Corrupt),
         };
         Ok(Self {

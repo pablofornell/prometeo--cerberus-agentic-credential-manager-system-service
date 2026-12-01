@@ -170,7 +170,9 @@ The shim refuses to start without a CA file or a pin.
 The `cerberus` command reads the same settings as the shim: `CERBERUS_URL`, `CERBERUS_TOKEN_FILE` (or `CERBERUS_TOKEN`),
 `CERBERUS_CA_FILE`, `CERBERUS_CA_PIN`, and `CERBERUS_CLIENT_CERT` and `CERBERUS_CLIENT_KEY` for mTLS. Most of them have a
 global flag: `--url`, `--token-file`, `--ca-file`, `--ca-pin`, `--client-cert` and `--client-key`. A token is never
-read from an argument, so there is no `--token` flag.
+read from an argument, so there is no `--token` flag. On a server that hosts more than one vault, `CERBERUS_VAULT` (flag
+`--vault`) picks the vault: the client then talks to `<url>/vaults/<name>`, and the token must be one of that vault. The same
+variable works for the MCP shim.
 
 | Command | What it does |
 |---|---|

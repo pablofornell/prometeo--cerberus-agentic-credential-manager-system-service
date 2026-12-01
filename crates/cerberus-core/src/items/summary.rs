@@ -30,6 +30,10 @@ pub struct ItemSummary {
     pub tags: Vec<String>,
     /// Environment.
     pub environment: Environment,
+    /// Name of the environment when it is `Other`. Operator views only: the agent wire types do
+    /// not copy this field.
+    #[serde(skip)]
+    pub environment_name: Option<String>,
     /// Slug of the workspace (empty when the workspace is gone).
     pub workspace: String,
     /// Target: URL, host or app name.
@@ -61,6 +65,10 @@ impl ItemSummary {
             category: meta.category.as_str().to_owned(),
             tags: meta.tags.iter().map(|t| t.as_str().to_owned()).collect(),
             environment: meta.environment,
+            environment_name: meta
+                .environment_name
+                .as_ref()
+                .map(|s| s.as_str().to_owned()),
             workspace: index
                 .workspace(&meta.workspace_id)
                 .map(|w| w.slug.as_str().to_owned())

@@ -146,6 +146,13 @@ async fn a5_every_route_gives_423_and_no_data_when_locked() {
         if path == "/health" {
             continue;
         }
+        if path == "/vaults" {
+            // The list of the vaults of the server shows names and lock state only, and works while locked (ADR-0036).
+            let resp = fx.client().get("/v1/vaults", &fx.token).await;
+            assert_eq!(resp.status, 200);
+            assert_eq!(resp.json()["vaults"][0]["vault"], "locked");
+            continue;
+        }
         for method in item.as_object().expect("item").keys() {
             if !["get", "post", "delete"].contains(&method.as_str()) {
                 continue;

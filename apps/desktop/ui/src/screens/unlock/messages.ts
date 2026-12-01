@@ -51,6 +51,14 @@ export const messages = defineMessages({
 
   "opening": "Unlocked. Opening the vault.",
 
+  "usb.looking": "Looking for a USB key. Plug in your stick to unlock without typing your phrase.",
+  "usb.found": "USB key found on {drive}",
+  "usb.found.key": "Key: {label}. Nothing happens until you click.",
+  "usb.unlock": "Unlock with USB key",
+  "usb.busy": "Unlocking with the USB key.",
+  "usb.problem.wrong": "That USB key does not open this vault. It may have been removed in Settings.",
+  "usb.problem.read": "Cannot read the USB key. Plug the stick in again.",
+
   "remote.title": "Connect to {label}",
   "remote.sealed": "The server vault is locked. Your phrase unlocks it, for its agents too.",
   "remote.submit.connect": "Connect",

@@ -22,6 +22,7 @@ pub mod routes;
 pub mod server;
 pub mod sse;
 pub mod tls;
+pub mod vaults;
 
 use axum::Router;
 use axum::middleware;
@@ -33,22 +34,37 @@ pub use layers::{AgentCtx, ConnInfo, ReqId};
 pub use openapi::openapi;
 pub use routes::JsonBody;
 pub use server::{RunningServer, ServerError, serve, start};
-pub use tls::{CaExport, LocalCa, LocalCaIssuer, TlsPaths};
+pub use tls::{CaExport, LocalCa, LocalCaIssuer, TlsPaths, UnservedCaIssuer};
+pub use vaults::{VaultListItem, VaultListResponse, VaultRegistry, VaultsError};
 
 /// Version of this crate, taken from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The full REST app: `/v1` with its fallbacks, `extra` routes merged in (for example `/mcp`), the
-/// admin routes when [`AppState::admin`] is set, then the layers every request passes: request ID
-/// and headers, then the Host and Origin check (they apply to `/admin` too, ADR-0034 point 2.2).
+/// The routes of one vault, without the layers every request passes: `/v1` with its fallbacks, `extra` routes
+/// merged in (for example `/mcp`), and the admin routes when [`AppState::admin`] is set. A named vault serves
+/// this router under `/vaults/{name}` (ADR-0036).
 ///
 /// Wrap the routes of `extra` that need a token with [`agent_layers`] first.
-pub fn app(state: &AppState, extra: Router) -> Router {
+pub fn vault_router(state: &AppState, extra: Router) -> Router {
     let mut app = routes::with_fallbacks(routes::v1(state))
         .with_state(state.clone())
         .merge(extra);
     if state.admin().is_some() {
         app = app.merge(admin::router(state));
+    }
+    app
+}
+
+/// The full REST app of a server: the default vault ([`vault_router`]), the vault list and the routes of the named
+/// vaults of [`AppState::vaults`] (`/vaults/{name}/...`), the admin vault list when the admin API is on, then the
+/// layers every request passes: request ID and headers, then the Host and Origin check (they apply to `/admin`
+/// and to the named vaults too, ADR-0034 point 2.2).
+///
+/// Wrap the routes of `extra` that need a token with [`agent_layers`] first.
+pub fn app(state: &AppState, extra: Router) -> Router {
+    let mut app = vault_router(state, extra).merge(vaults::router(state));
+    if state.admin().is_some() {
+        app = app.merge(admin::vaults_router(state));
     }
     app.layer(middleware::from_fn_with_state(state.clone(), layers::guard))
         .layer(middleware::from_fn(layers::envelope))

@@ -67,6 +67,9 @@ pub struct Request<'a> {
     pub headers: Vec<(&'a str, &'a str)>,
     /// Request body. When present, `Content-Type` is `application/json` unless you set it.
     pub body: Option<Bytes>,
+    /// True: `path` is joined to the root of the server, not to the path of the base URL. For the routes that
+    /// belong to the server and not to one vault (`GET /v1/vaults`, ADR-0036).
+    pub at_root: bool,
 }
 
 impl<'a> Request<'a> {
@@ -78,7 +81,15 @@ impl<'a> Request<'a> {
             path,
             headers: Vec::new(),
             body: None,
+            at_root: false,
         }
+    }
+
+    /// The same request, with `path` taken from the root of the server (see [`Request::at_root`]).
+    #[must_use]
+    pub fn at_server_root(mut self) -> Self {
+        self.at_root = true;
+        self
     }
 
     /// A `POST` request with a JSON body.
@@ -89,6 +100,7 @@ impl<'a> Request<'a> {
             path,
             headers: Vec::new(),
             body: Some(body.into()),
+            at_root: false,
         }
     }
 }
@@ -444,7 +456,11 @@ impl PinnedHttps {
         auth: Option<HeaderValue>,
     ) -> Result<HttpRequest<Full<Bytes>>, ClientError> {
         let inner = &self.inner;
-        let base_path = inner.base.path().trim_end_matches('/');
+        let base_path = if request.at_root {
+            ""
+        } else {
+            inner.base.path().trim_end_matches('/')
+        };
         let uri = format!("{base_path}{}", request.path);
         let mut builder = HttpRequest::builder()
             .method(request.method)

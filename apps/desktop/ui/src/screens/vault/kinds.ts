@@ -35,6 +35,25 @@ export const kindLabel = (kind: ItemKind): string => kindMessages[`kind.${kind}`
 
 export const ENVIRONMENTS: readonly Environment[] = ["dev", "staging", "prod", "other"];
 
+/** Longest name of an `other` environment. The backend enforces the same limit. */
+export const ENV_NAME_MAX = 32;
+
+/** The names the radio buttons already cover (the resolve synonyms). The backend refuses them as a name. */
+const RESERVED_ENV_NAMES = new Set(["dev", "development", "local", "staging", "stage", "stg", "prod", "production", "other"]);
+
+/** The stored form of an environment name: trimmed, one space between words. Empty means no name. */
+export const normalizeEnvName = (name: string): string => name.trim().split(/\s+/).filter(Boolean).join(" ");
+
+/** What is wrong with an environment name (as the backend rules it), or `null`. Call it with the normalized form. */
+export function envNameProblem(name: string): "length" | "chars" | "empty" | "reserved" | null {
+  if (name === "") return null;
+  if ([...name].length > ENV_NAME_MAX) return "length";
+  if (!/^[\p{L}\p{N}_ -]+$/u.test(name)) return "chars";
+  if (!/[\p{L}\p{N}]/u.test(name)) return "empty";
+  const canon = name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join("-");
+  return RESERVED_ENV_NAMES.has(canon) ? "reserved" : null;
+}
+
 /** The built-in categories (PLAN section 3). The person can add more by typing a new name. */
 export const BUILTIN_CATEGORIES = ["Web login", "API key", "SSH", "Session", "Database", "Cloud", "Certificate", "Remote desktop", "Other"] as const;
 

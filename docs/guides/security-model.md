@@ -35,6 +35,13 @@ The design decisions are in the [ADRs](../adr/README.md) and the [decision log](
   XChaCha20-Poly1305. The additional data holds the vault ID, the item ID and the version. This stops a row from being
   swapped with another row ([ADR-0013](../adr/0013-vault-file-header-and-kdf.md), [ADR-0014](../adr/0014-key-hierarchy-and-envelope.md)).
 - The **recovery key** is 256 random bits. It is shown one time.
+- A **USB access key** is 256 random bits kept on a USB stick, one more key slot of role owner with its own HKDF label
+  ([ADR-0035](../adr/0035-usb-access-key.md)). It is off by default and local mode only. **The stick is the
+  credential**: anyone who holds it opens the vault as owner, and FAT sticks have no file permissions. Remove the key in
+  Settings if you lose the stick; that deletes its slot, so the stick stops working. Nothing unlocks without a click
+  on the unlock screen. A session opened with the stick is limited: it cannot change operators, USB keys, the
+  recovery key, agent keys, locking, the network or backups, so a finder cannot make something that outlives the removal
+  of the slot.
 - Changing the phrase wraps the VMK again. It does not encrypt the items again.
 - Key memory uses `mlock`, `zeroize` and redacted `Debug` output. At start the desktop app and the daemon make the
   process not dumpable and set the core dump limit to zero, on Linux. The policy is that only the memory lock module
@@ -86,6 +93,15 @@ with `cerberusd status` before the first connect. The passphrase crosses the net
 session. The recovery key never does. A disconnect, a lost connection or the desktop quitting does not lock the server
 vault; only a lock does. Every admin action runs the same core function as the local command and is audited as the
 operator. The admin API is on by default on `cerberusd` (DEC-SRV-3) but exposes nothing until a desktop is enrolled; `[admin] enabled = false` removes it, and then no `/admin` route exists. See the threat model, boundary TB-10. A server with no vault also runs a temporary setup listener for the first client (threat model, E-17): it is reachable on the network, takes no client certificate, and is protected only by the one-time setup code, the pin of its certificate and the limits there; it closes when the vault exists.
+
+### More than one vault on a server (ADR-0036)
+
+A server can host extra vaults under `/vaults/{name}`. Each has its own keys, passphrases, agents, grants, audit chain and
+lock state; the server has one TLS identity (the CA of the default vault). A token is valid only in its own vault (`401`
+elsewhere). The limits of failed token checks by source IP are shared by all the vaults of a server, so more vaults give no
+more guesses. `GET /v1/vaults` needs a token of any vault and shows names and lock state only; a name can still be probed with
+the open health route of the vault, as the lock state of the default vault can. The certificate of an admin device of an
+extra vault is signed by the default vault CA, so enrolling one needs the default vault unlocked.
 
 What remote mode does not protect against: a stolen bundle together with the known phrase is that operator's full
 power until the enrolment is revoked (AR-18, AR-20); a compromised server process sees the phrase, as it sees the
@@ -163,6 +179,6 @@ NEW-6 as closed, and NEW-1 as closed with an accepted residual. This page follow
 - It does not protect against malware or root on an unlocked machine (AR-8).
 - It does not limit an operator who has the vault file and the OS account (AR-9).
 - It does not stop an agent from misusing a secret it was given (AR-3, AR-4, AR-5).
-- It does not give a second factor for unlock. The recovery key opens the vault without a phrase.
+- It does not give a second factor for unlock. The recovery key and a USB access key open the vault without a phrase.
 - This is not a formal certification. The audit and its re-checks read the code and ran tests. Get an independent review
   before you rely on Cerberus for high-value secrets.

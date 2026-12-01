@@ -15,6 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use cerberus_store::{Store, StoreError};
+use cerberus_types::vault_name::DEFAULT_VAULT;
 use cerberus_types::{Clock, RequestId};
 
 use crate::config::Config;
@@ -49,6 +50,11 @@ pub enum BackupError {
     /// `--keep` must be at least 1.
     #[error("--keep must be at least 1")]
     KeepZero,
+    /// One file name cannot hold the backups of several vaults.
+    #[error(
+        "{0} is a file name, but this server has {1} vaults to back up: give a folder for --out, or one vault with --vault"
+    )]
+    FileForSeveral(PathBuf, usize),
     /// The vault copy failed.
     #[error("cannot copy the vault: {0}")]
     Store(StoreError),
@@ -105,6 +111,23 @@ pub async fn run(
     keep: Option<u32>,
     clock: &dyn Clock,
 ) -> Result<BackupReport, BackupError> {
+    run_as(config, None, out, keep, clock).await
+}
+
+/// As [`run`], for the named vault `name` (`None`: the default vault) whose folder is the data directory of `config`
+/// (`Config::for_vault`). The file of a named vault is `cerberus-<8 characters of the vault ID>-<name>-<UTC time>.cerberus-backup`,
+/// so two vaults that carry the same vault ID (a vault file copied under two names) never share a file name, and
+/// `keep` prunes by the name too. The file of the default vault keeps its name.
+///
+/// # Errors
+/// As [`run`].
+pub async fn run_as(
+    config: &Config,
+    name: Option<&str>,
+    out: &Path,
+    keep: Option<u32>,
+    clock: &dyn Clock,
+) -> Result<BackupReport, BackupError> {
     if keep == Some(0) {
         return Err(BackupError::KeepZero);
     }
@@ -139,7 +162,12 @@ pub async fn run(
             return Err(error);
         }
     };
-    let short = short_id(&info.vault_id.to_string());
+    let id = short_id(&info.vault_id.to_string());
+    // What a name of this vault has between the prefix and the time: the short ID, and the vault name for a named vault.
+    let short = match name {
+        Some(name) => format!("{id}-{name}"),
+        None => id,
+    };
     let path = if named {
         out.to_path_buf()
     } else {
@@ -155,6 +183,66 @@ pub async fn run(
         None => Vec::new(),
     };
     Ok(BackupReport { path, pruned })
+}
+
+/// What [`run_all`] did: the backups made, and the vaults that failed.
+#[derive(Debug, Default)]
+pub struct BackupAll {
+    /// The vault name (`default` or the name of a named vault) and its report, in order.
+    pub reports: Vec<(String, BackupReport)>,
+    /// The vaults whose backup failed. The others were made.
+    pub failed: Vec<(String, BackupError)>,
+}
+
+/// Makes a backup of every vault of the server: the default vault and each named vault (ADR-0036) that has a vault
+/// file. They all go in the same folder: the name has the short ID of each vault, and `keep` prunes per vault. A vault
+/// that fails does not stop the others. A name of a vault that is waiting for its first client has no file and is
+/// skipped.
+///
+/// # Errors
+/// [`BackupError::NoVault`] when there is nothing to back up, [`BackupError::FileForSeveral`] when `out` is one file
+/// name and several vaults exist, [`BackupError::KeepZero`], or an I/O error reading the `vaults` folder. Each
+/// vault's own failure is in [`BackupAll::failed`].
+pub async fn run_all(
+    config: &Config,
+    out: &Path,
+    keep: Option<u32>,
+    clock: &dyn Clock,
+) -> Result<BackupAll, BackupError> {
+    if keep == Some(0) {
+        return Err(BackupError::KeepZero);
+    }
+    let mut targets: Vec<(String, Config)> = Vec::new();
+    if config.data_dir.join(VAULT_FILE).is_file() {
+        targets.push((DEFAULT_VAULT.to_owned(), config.clone()));
+    }
+    let named =
+        crate::vaults::discover(config).map_err(io_error("cannot read", &config.vaults_dir()))?;
+    for name in named {
+        let vault_config = config.for_vault(Some(&name));
+        if vault_config.data_dir.join(VAULT_FILE).is_file() {
+            targets.push((name, vault_config));
+        }
+    }
+    if targets.is_empty() {
+        return Err(BackupError::NoVault(config.data_dir.join(VAULT_FILE)));
+    }
+    let file_name = !out.is_dir() && out.to_string_lossy().ends_with(BACKUP_SUFFIX);
+    if file_name && targets.len() > 1 {
+        return Err(BackupError::FileForSeveral(
+            out.to_path_buf(),
+            targets.len(),
+        ));
+    }
+    let mut all = BackupAll::default();
+    for (name, vault_config) in targets {
+        let named = (name != DEFAULT_VAULT).then_some(name.as_str());
+        match run_as(&vault_config, named, out, keep, clock).await {
+            Ok(report) => all.reports.push((name, report)),
+            Err(error) => all.failed.push((name, error)),
+        }
+    }
+    Ok(all)
 }
 
 /// Gives `partial` its final name `path`, and never replaces a file. A hard link fails when the name exists. A file
@@ -348,6 +436,22 @@ mod tests {
         let missing = dir.path().join("missing");
         assert!(place_with(&missing, &path, no_link).is_err());
         assert!(!path.exists());
+    }
+
+    /// Two vaults with the same vault ID (a vault file copied under two names) have their own file names and their own
+    /// pruning: neither finds the other's files.
+    #[test]
+    fn a_named_vault_has_its_own_backup_names() {
+        let default = |text: &str| stamp_of(text, SHORT).is_some();
+        let work = |text: &str| stamp_of(text, "0a1b2c3d-work").is_some();
+        let named = "cerberus-0a1b2c3d-work-20260101T000000Z.cerberus-backup";
+        let plain = "cerberus-0a1b2c3d-20260101T000000Z.cerberus-backup";
+        assert!(work(named) && !default(named));
+        assert!(default(plain) && !work(plain));
+        assert!(!work(
+            "cerberus-0a1b2c3d-work-x-20260101T000000Z.cerberus-backup"
+        ));
+        assert!(stamp_of(named, "0a1b2c3d-wor").is_none());
     }
 
     #[test]

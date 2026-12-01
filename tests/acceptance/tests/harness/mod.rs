@@ -69,6 +69,7 @@ pub fn web_login(
         category: "Web login".to_owned(),
         tags: vec!["shop".to_owned()],
         environment,
+        environment_name: None,
         target: Some("https://shop.example.test/login".to_owned()),
         custom: BTreeMap::new(),
         expires_at: None,
@@ -390,6 +391,7 @@ impl Env {
                     category: "SSH key".to_owned(),
                     tags: vec![],
                     environment: Environment::Dev,
+                    environment_name: None,
                     target: Some(machine.to_owned()),
                     custom,
                     expires_at: None,
@@ -529,6 +531,23 @@ impl Env {
             .await
             .expect("join")
     }
+}
+
+/// Runs the `cerberus` binary with exactly this environment, to the end, on a blocking thread (A14 sets `CERBERUS_VAULT`).
+pub async fn run_cerberus(vars: &[(&str, String)], args: &[&str]) -> Output {
+    let mut cmd = std::process::Command::new(cerberus_binary());
+    cmd.env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (name, value) in vars {
+        cmd.env(name, value);
+    }
+    tokio::task::spawn_blocking(move || cmd.output().expect("run cerberus"))
+        .await
+        .expect("join")
 }
 
 /// The path of the `cerberus` binary. It is built on first use, because Cargo gives `CARGO_BIN_EXE_*` only to the

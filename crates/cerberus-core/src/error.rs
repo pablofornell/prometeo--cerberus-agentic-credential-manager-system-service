@@ -57,6 +57,10 @@ pub enum CoreError {
     /// The operator role cannot do this. IPC only.
     #[error("wrong role")]
     RoleNotAllowed,
+    /// The session was opened with a USB key, and this action changes credentials or weakens
+    /// protection (ADR-0035 point 6). It needs a session opened with the owner phrase. IPC only.
+    #[error("this needs a session opened with the owner phrase")]
+    PhraseRequired,
     /// Wrong passphrase or recovery key. IPC only.
     #[error("wrong passphrase or recovery key")]
     BadCredentials,
@@ -90,7 +94,7 @@ impl CoreError {
             Self::NoVault | Self::Store(_) | Self::Crypto(_) => ErrorCode::Internal,
             Self::NotFound => ErrorCode::NotFound,
             Self::NoMatch(_) => ErrorCode::NoMatch,
-            Self::Forbidden | Self::RoleNotAllowed => ErrorCode::Forbidden,
+            Self::Forbidden | Self::RoleNotAllowed | Self::PhraseRequired => ErrorCode::Forbidden,
             Self::InsufficientScope(_) => ErrorCode::InsufficientScope,
             Self::ApprovalDenied(_) => ErrorCode::ApprovalDenied,
             Self::ApprovalUnavailable => ErrorCode::ApprovalUnavailable,

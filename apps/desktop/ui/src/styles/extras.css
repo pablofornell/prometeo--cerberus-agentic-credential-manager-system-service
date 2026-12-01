@@ -6,6 +6,8 @@
   --nav-h: 40px;
   --row-y: 12px;
   --brand-mark: 32px;
+  /* The widest a page grows. Past it the page is centered, so a 2560 px screen does not stretch rows into lines too long to scan. */
+  --page-max: 1760px;
 }
 /* Compact density, and always the 440 x 640 px approval window (prefs.tsx sets data-density on <html> there; the class covers the first paint): the sizes of before the scale-up (type and space return to the old scale in tokens.css). */
 :root[data-density="compact"],
@@ -33,6 +35,8 @@ html, body, #root { min-height: 100vh; }
 .skip-link { transition: none; }
 main.content:focus { outline: none; }
 main.content:focus-visible { outline: none; }
+/* Pages stop growing at --page-max and sit in the middle of the window. :where() keeps the specificity at zero, so a screen can still override it; the vault browser is full-bleed. */
+:where(main.content) > :where(*:not(.vb-browser)) { width: 100%; max-width: var(--page-max); justify-self: center; }
 
 .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.9s linear infinite; flex: none; }
 /* Select: the one shared look (Form.tsx Select, and the inline selects of the policy sentence). The native popup stays; only the

@@ -1,5 +1,6 @@
 //! Desktop preferences kept outside the vault: the network bind, autostart, content protection,
-//! the RustDesk client program and the remote server profiles (ADR-0034 point 1.3).
+//! the RustDesk client program, the remote server profiles (ADR-0034 point 1.3) and the USB access
+//! key switch (ADR-0035).
 //!
 //! They are not secret and they must be readable before the vault unlocks (the server starts
 //! sealed), so they live in a small JSON file in the app data directory (DEC-T15-7).
@@ -55,6 +56,10 @@ pub struct RemoteProfile {
     pub label: String,
     /// Base URL of the server, `https://host:port`.
     pub url: String,
+    /// The named vault of the server this profile is for (ADR-0036). `None`: the default vault.
+    /// Files written before a server could have several vaults have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
     /// `sha256/<base64>` pin of the server CA key.
     pub ca_pin: String,
     /// Lower-case hex SHA-256 of the CA certificate.
@@ -100,6 +105,9 @@ pub struct Prefs {
     /// The remote server profiles and the active one (ADR-0034). Files written before remote
     /// mode existed have none: local mode.
     pub remote: RemotePrefs,
+    /// Scan for USB access keys and offer to unlock with one (ADR-0035). Off by default. It has
+    /// to be readable while the vault is sealed, so it is kept here and not in the vault.
+    pub usb_unlock: bool,
 }
 
 impl Default for Prefs {
@@ -114,6 +122,7 @@ impl Default for Prefs {
             content_protection: false,
             rustdesk_path: None,
             remote: RemotePrefs::default(),
+            usb_unlock: false,
         }
     }
 }
@@ -183,6 +192,7 @@ mod tests {
         let prefs = Prefs::default();
         assert!(!prefs.is_lan());
         assert!(!prefs.autostart && !prefs.content_protection);
+        assert!(!prefs.usb_unlock, "USB access keys are opt-in");
         assert_eq!(prefs.port, DEFAULT_PORT);
     }
 
@@ -228,6 +238,7 @@ mod tests {
             id: "0190f1e2-0000-7000-8000-000000000001".to_owned(),
             label: "laptop".to_owned(),
             url: "https://vault.example.test:8443".to_owned(),
+            vault: None,
             ca_pin: "sha256/AAAA".to_owned(),
             ca_sha256: "00".repeat(32),
             operator_id: "0190f1e2-0000-7000-8000-000000000002".to_owned(),
@@ -245,5 +256,25 @@ mod tests {
         assert_eq!(back, prefs);
         assert_eq!(back.remote.profile(&profile.id), Some(&profile));
         assert!(back.remote.profile("other").is_none());
+    }
+
+    #[test]
+    fn a_profile_without_a_vault_loads_as_the_default_vault_and_a_named_vault_round_trips() {
+        let old = r#"{"id":"0190f1e2-0000-7000-8000-000000000001","label":"laptop","url":"https://vault.example.test:8443","ca_pin":"sha256/AAAA","ca_sha256":"00","operator_id":"op","not_after":"2027-02-19T00:00:00Z"}"#;
+        let profile: RemoteProfile = serde_json::from_str(old).expect("an old profile loads");
+        assert_eq!(profile.vault, None);
+        let written = serde_json::to_string(&profile).expect("write");
+        assert!(
+            !written.contains(r#""vault""#),
+            "the default vault writes no field: {written}"
+        );
+        let named = RemoteProfile {
+            vault: Some("work".to_owned()),
+            ..profile
+        };
+        let written = serde_json::to_string(&named).expect("write");
+        assert!(written.contains(r#""vault":"work""#), "{written}");
+        let back: RemoteProfile = serde_json::from_str(&written).expect("read");
+        assert_eq!(back, named);
     }
 }

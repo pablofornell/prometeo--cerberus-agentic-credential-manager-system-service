@@ -96,6 +96,7 @@ export const en = {
   "error.code.no_vault": "There is no vault on this device.",
   "error.code.forbidden": "Your role does not allow this.",
   "error.code.role_not_allowed": "Your role does not allow this.",
+  "error.code.phrase_required": "A USB key cannot do this. Lock the vault and unlock it with your phrase.",
   "error.code.not_found": "That item no longer exists.",
   "error.code.bad_credentials": "That phrase does not open the vault.",
   "error.code.too_many_failures": "Too many wrong tries. Wait before the next try.",

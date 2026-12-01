@@ -133,6 +133,14 @@ mod tests {
         for command in [
             "vault_create",
             "vault_unlock_recovery",
+            // ADR-0035: a USB key never goes over the network.
+            "vault_unlock_usb",
+            "usb_key_list",
+            "usb_key_set_enabled",
+            "usb_key_scan",
+            "usb_key_drives",
+            "usb_key_create",
+            "usb_key_remove",
             "item_versions",
             "clipboard_copy_secret",
             "ssh_key_generate",
