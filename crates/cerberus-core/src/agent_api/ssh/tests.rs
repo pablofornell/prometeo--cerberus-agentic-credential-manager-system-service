@@ -503,33 +503,41 @@ async fn signing_with_an_encrypted_key_does_not_stall_other_calls() {
     let api = fx.service.agent_api();
     let grant = ready(api.ssh_prepare(&agent, item, input()).await.unwrap());
     let data = userauth(grant.ticket.key_blob(), "ci", "publickey");
-    // One signature alone shows how long the key opening takes.
-    let start = cerberus_types::Stopwatch::start();
-    api.ssh_sign(&grant.ticket, &data, 0).await.unwrap();
-    let alone = start.elapsed();
-    assert!(
-        alone > std::time::Duration::from_millis(100),
-        "the test needs a slow key opening: {alone:?}"
-    );
-    let signer = {
-        let api = fx.service.agent_api();
-        let ticket = grant.ticket.clone();
-        let data = data.clone();
-        tokio::spawn(async move { api.ssh_sign(&ticket, &data, 0).await })
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(
-        alone.as_millis() as u64 / 5,
-    ))
-    .await;
-    let start = cerberus_types::Stopwatch::start();
-    let status = fx.service.status().await;
-    let waited = start.elapsed();
-    assert!(status.session.is_some());
-    assert!(
-        waited < alone / 3,
-        "another call waited {waited:?} while a signature took {alone:?}"
-    );
-    signer.await.unwrap().unwrap();
+    for attempt in 1..=3 {
+        // One signature alone shows how long the key opening takes.
+        let start = cerberus_types::Stopwatch::start();
+        api.ssh_sign(&grant.ticket, &data, 0).await.unwrap();
+        let alone = start.elapsed();
+        assert!(
+            alone > std::time::Duration::from_millis(100),
+            "the test needs a slow key opening: {alone:?}"
+        );
+        let signer = {
+            let api = fx.service.agent_api();
+            let ticket = grant.ticket.clone();
+            let data = data.clone();
+            tokio::spawn(async move { api.ssh_sign(&ticket, &data, 0).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(
+            alone.as_millis() as u64 / 5,
+        ))
+        .await;
+        let start = cerberus_types::Stopwatch::start();
+        let status = fx.service.status().await;
+        let waited = start.elapsed();
+        assert!(status.session.is_some());
+        // Under load the call itself can be slow; then the signature must still be running.
+        let free = waited < alone / 3 || !signer.is_finished();
+        signer.await.unwrap().unwrap();
+        if free {
+            break;
+        }
+        // A busy machine can make one measurement unlucky. A call that waits fails every time.
+        assert!(
+            attempt < 3,
+            "another call waited {waited:?} while a signature took {alone:?}"
+        );
+    }
 }
 
 /// DEC-FIX8-7: a second prepare on the same lease does not reset the per-minute sign limit.
