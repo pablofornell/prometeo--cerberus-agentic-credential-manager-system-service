@@ -1967,3 +1967,12 @@ and the "T14" tag tells them apart. T03 was adding entries at the same time, so 
   setup-token limit shared across waiting vaults (the token has 256 bits). Tests: `cerberus-api/tests/vaults.rs`,
   `cerberusd/tests/vaults.rs`, `tests/acceptance` A14, `cerberus-client` config tests, `cerberus-admin` bundle test.
 
+- **DEC-WIN-1** — First Windows test (0.6.0). (a) The installers hold `cerberus` and `cerberus-mcp` (Tauri `externalBin`), through a
+  second config that only `just package` reads. (b) The NSIS installer adds its folder to the user PATH and removes it, through a
+  PowerShell script on the registry value (NSIS cuts strings at 1024 characters; the value kind and `%NAME%` parts stay), and stops
+  the programs that run from the folder before it replaces them. (c) `agent_files`, `agent_token_save` and `agent_ca_save`: the
+  desktop writes the token (from the one-time value it holds, so the webview sends none) and the CA to fixed paths in
+  `~/.config/cerberus` (`token-<agent ID>`, one per agent, so none uses the token of another by accident). Windows access is narrowed with `icacls` to the SID of the user while the file is empty; if that fails,
+  no token is written. An existing token is replaced only after a second click. (d) The clients expand a leading `~`. (e) `cerberus
+  import` takes JSON lines; there is no HTML reader in Cerberus, because each page differs: a script does that part and pipes it.
+

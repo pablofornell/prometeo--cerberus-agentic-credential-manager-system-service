@@ -304,6 +304,61 @@ describe("Agents screen: agent setup prompt", () => {
     expect(screen.queryByTestId("agent-prompt")).toBeNull();
   });
 
+  it("uses the paths of this computer, and Windows commands on Windows", async () => {
+    const windows = {
+      os: "windows",
+      dir: "C:\\Users\\Ana B\\.config\\cerberus",
+      token_base: "C:\\Users\\Ana B\\.config\\cerberus\\token",
+      ca_file: "C:\\Users\\Ana B\\.config\\cerberus\\ca.pem",
+      mcp_program: "C:\\Cerberus\\cerberus-mcp.exe",
+      cli_program: "C:\\Cerberus\\cerberus.exe",
+    };
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers({ agent_files: () => windows });
+    renderApp({ path: "/agents", handlers });
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    const text = await promptText();
+    expect(text).toContain(JSON.stringify(windows.mcp_program));
+    expect(text).toContain(JSON.stringify(`${windows.token_base}-agent-qa`));
+    expect(text).toContain(`icacls "${windows.token_base}-agent-qa" /inheritance:r`);
+    expect(text).not.toMatch(/install -m|mode 0600|~\//);
+    expect(text).toContain(`"${windows.cli_program}" import --dry-run`);
+    await user.click(zone.getByRole("tab", { name: "CLI and scripts" }));
+    expect(await promptText()).toContain(`$env:CERBERUS_TOKEN_FILE = "${windows.token_base}-agent-qa"`);
+  });
+
+  it("saves the CA file where agents read it", async () => {
+    const user = userEvent.setup();
+    const { handlers, calls } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    await user.click(await zone.findByRole("button", { name: "Save CA file" }));
+    expect(await screen.findByText("CA file saved")).toBeInTheDocument();
+    expect(calls.agent_ca_save).toHaveLength(1);
+  });
+
+  it("saves the token with its CA file, and asks before it replaces one", async () => {
+    const user = userEvent.setup();
+    const { handlers, calls } = recordedHandlers({
+      agent_token_save: (args) => {
+        if (!(args as { replace: boolean }).replace) throw mockError("conflict", "the file already exists");
+        return "/home/you/.config/cerberus/token-demo-agent";
+      },
+    });
+    renderApp({ path: "/agents", handlers });
+    await user.click(await screen.findByRole("button", { name: "Rotate key cvt_…a3f9" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Rotate key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Copy the new token now" });
+    await user.click(within(dialog).getByRole("button", { name: "Save on this computer" }));
+    expect(await within(dialog).findByText(/already holds a token/)).toBeInTheDocument();
+    expect(calls.agent_ca_save).toBeUndefined();
+    await user.click(within(dialog).getByRole("button", { name: "Replace the saved token" }));
+    expect(await within(dialog).findByText("Token saved to /home/you/.config/cerberus/token-demo-agent.")).toBeInTheDocument();
+    await waitFor(() => expect(calls.agent_ca_save).toHaveLength(1));
+    expect(calls.agent_token_save).toEqual([{ replace: false }, { replace: true }]);
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeEnabled();
+  });
+
   it("offers the prompt in the token dialog, without the token", async () => {
     const user = userEvent.setup();
     const { handlers } = recordedHandlers();
@@ -313,6 +368,7 @@ describe("Agents screen: agent setup prompt", () => {
     const dialog = await screen.findByRole("dialog", { name: "Copy the new token now" });
     await user.click(await within(dialog).findByRole("button", { name: "Copy setup prompt" }));
     const copied = await navigator.clipboard.readText();
+    expect(copied).toContain("token-demo-agent");
     expect(copied).toContain("https://127.0.0.1:7373");
     expect(copied).toContain(LOCAL_CA_PIN);
     expect(copied).not.toContain(FAKE_TOKEN);

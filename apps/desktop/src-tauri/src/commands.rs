@@ -12,15 +12,15 @@
 use serde_json::Value;
 
 use crate::dto::{
-    AccessRequestView, AgentCreated, AgentInputView, AgentKeyCreated, AgentKeyInputView,
-    AgentStatus, AgentView, ApprovalOption, AuditEntryView, AuditQueryView, ChainReportView,
-    CreatedVaultView, CsvImportRequest, GrantInputView, GrantView, ImportPreviewView, ImportReport,
-    IssuedClientCert, ItemDetailView, ItemFilterView, ItemInputView, ItemSummaryView,
-    ItemVersionView, KdfParamsView, KdfTuningView, LeaseDetailView, LeaseView, NetworkView,
-    OneTimeKind, OperatorPublic, OperatorRole, RemoteOverview, RemoteProfileView,
-    RestoreUnlockInput, RevealedSecretView, RustdeskConnectView, RustdeskStatusView, Secret,
-    SessionView, SettingsView, SimulationRow, Snippets, SshKeyDraft, StrengthView, TotpView,
-    VaultStatusView, WorkspaceInputView, WorkspaceView,
+    AccessRequestView, AgentCreated, AgentFilesView, AgentInputView, AgentKeyCreated,
+    AgentKeyInputView, AgentStatus, AgentView, ApprovalOption, AuditEntryView, AuditQueryView,
+    ChainReportView, CreatedVaultView, CsvImportRequest, GrantInputView, GrantView,
+    ImportPreviewView, ImportReport, IssuedClientCert, ItemDetailView, ItemFilterView,
+    ItemInputView, ItemSummaryView, ItemVersionView, KdfParamsView, KdfTuningView, LeaseDetailView,
+    LeaseView, NetworkView, OneTimeKind, OperatorPublic, OperatorRole, RemoteOverview,
+    RemoteProfileView, RestoreUnlockInput, RevealedSecretView, RustdeskConnectView,
+    RustdeskStatusView, Secret, SessionView, SettingsView, SimulationRow, Snippets, SshKeyDraft,
+    StrengthView, TotpView, VaultStatusView, WorkspaceInputView, WorkspaceView,
 };
 use crate::error::IpcResult;
 use crate::guard::check;
@@ -159,6 +159,9 @@ ipc!(agent_key_rotate(key_id: String, overlap_seconds: u32) -> AgentKeyCreated);
 ipc!(agent_key_revoke(key_id: String) -> ());
 ipc!(agent_issue_client_cert(key_id: String, dest_dir: String) -> IssuedClientCert);
 ipc!(agent_snippets(agent_id: String) -> Snippets);
+ipc!(@both agent_files() -> AgentFilesView);
+ipc!(agent_token_save(replace: bool) -> String);
+ipc!(@both agent_ca_save() -> String);
 ipc!(@remote grant_list(agent_id: Option<String>) -> Vec<GrantView>);
 ipc!(@remote grant_put(input: GrantInputView) -> GrantView);
 ipc!(@remote grant_delete(grant: String) -> ());

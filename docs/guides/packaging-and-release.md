@@ -9,13 +9,17 @@ How Cerberus is built, checked and released. For a person who cuts a release or 
 |------|------|----------|
 | `Cerberus_<version>_amd64.deb`, `Cerberus-<version>-1.x86_64.rpm`, `Cerberus_<version>_amd64.AppImage` | Desktop app (vault, UI, HTTPS API, tray) | Linux |
 | `Cerberus_<version>_aarch64.dmg` | Desktop app, Apple silicon | macOS |
-| `Cerberus_<version>_x64-setup.exe` | Desktop app, NSIS installer | Windows |
+| `Cerberus_<version>_x64-setup.exe` | Desktop app, NSIS installer; adds its folder to the PATH of the user | Windows |
 | `cerberus-<version>-<target>.tar.gz` | `cerberus` (CLI), `cerberus-mcp` (stdio shim), `LICENSE`, `README.md`. The Linux one also has `cerberusd` and `systemd/` (daemon unit, backup unit and timer, config example) | each OS |
 | `*_bin.cdx.json` | CycloneDX 1.5 SBOM of `cerberusd`, `cerberus`, `cerberus-mcp`, `cerberus-desktop` (Rust dependencies, Linux build) | Linux |
 | `SHA256SUMS` | SHA-256 of every file above | Linux (publish job) |
 
 `cerberusd` is Linux only: it uses Unix sockets and file modes (DEC-T29-3). The UI dependencies (pnpm) are not in the SBOM;
 they are in `apps/desktop/ui/pnpm-lock.yaml` and are bundled into the app.
+
+The desktop installers also hold `cerberus` and `cerberus-mcp`. `just package` builds them, puts them in
+`apps/desktop/src-tauri/binaries/` and passes `tauri.bundle.conf.json` to Tauri. That config is not part of `tauri.conf.json`
+because Tauri checks at every build that the files are there. The Windows PATH change is in `src-tauri/windows/`.
 
 ## Build on your machine
 
@@ -124,7 +128,7 @@ start; verify the checksum first.
 
 - Desktop: `sudo apt install ./Cerberus_<version>_amd64.deb` (or the rpm), run the AppImage (`chmod +x`), open the dmg, run
   the setup exe.
-- CLI and shim: unpack the tarball and copy `cerberus` and `cerberus-mcp` to a folder in `PATH`.
+- CLI and shim: the desktop installers bring them (not the AppImage). Without the desktop: unpack the tarball and copy `cerberus` and `cerberus-mcp` to a folder in `PATH`.
 - Daemon: follow `docs/guides/cerberusd.md`. The tarball holds `cerberusd` and `systemd/cerberusd.service` (hardened:
   syscall filter, loopback-only IP allow list, no capabilities, no core dumps; `systemd-analyze security` scores it 0.9
   SAFE) `systemd/cerberusd-backup.service` with `cerberusd-backup.timer` (a daily consistent backup, see

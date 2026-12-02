@@ -287,6 +287,51 @@ async fn store_reads_the_value_from_stdin_and_delete_removes_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn import_stores_every_line_and_never_shows_a_value() {
+    let real = Real::start().await;
+    let value = "canary-import-value-4471";
+    let line = |n: u8| {
+        format!(
+            r#"{{"workspace":"shop","title":"Import {n}","environment":"staging","payload":{{"kind":"web_login","username":"u{n}","password":"{value}{n}"}}}}"#
+        )
+    };
+    // One bad line stops everything, and the error names the line only.
+    let bad = format!("{}\n{{\"title\":\"{value}\"}}\n", line(1));
+    let out = cli(&real, &["import"], Some(&bad)).await;
+    let stderr = text(&out.stderr);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(stderr.contains("line 2"), "{stderr}");
+    assert!(!stderr.contains(value), "{stderr}");
+    let found = cli(&real, &["find", "--app", "shop"], None).await;
+    assert!(!text(&found.stdout).contains("Import"));
+
+    let file = real.dir.path().join("items.jsonl");
+    std::fs::write(&file, format!("\u{feff}{}\r\n\r\n{}\r\n", line(1), line(2))).unwrap();
+    let path = file.to_str().unwrap();
+    let dry = cli(&real, &["import", path, "--dry-run"], None).await;
+    assert_eq!(dry.status.code(), Some(0), "{}", text(&dry.stderr));
+    assert!(text(&dry.stdout).contains("2 items are valid"));
+
+    let out = cli(&real, &["import", path, "--skip", "1"], None).await;
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        stdout.contains("Import 2") && !stdout.contains("Import 1"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(value), "{stdout}");
+    let id = stdout.split_whitespace().next().unwrap().to_owned();
+    let got = cli(
+        &real,
+        &["get", "--id", &id, "--show-secret", "--field", "password"],
+        None,
+    )
+    .await;
+    assert_eq!(text(&got.stdout), format!("{value}2\n"));
+    real.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn errors_print_code_and_request_id_and_use_exit_codes() {
     let real = Real::start().await;
     let none = cli(&real, &["run", "--app", "nothing-here", "--", "true"], None).await;

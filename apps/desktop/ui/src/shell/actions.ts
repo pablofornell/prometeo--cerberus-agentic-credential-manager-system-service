@@ -61,7 +61,7 @@ export function useShellActions(): CommandContext {
         })
         .catch(fail);
     },
-    exportCa: () => void saveTo("cerberus-ca.pem", (dest) => ipc.tlsExportCa(dest), t("palette.done.exportCa")),
+    exportCa: () => void saveTo("ca.pem", (dest) => ipc.tlsExportCa(dest), t("palette.done.exportCa")),
     createBackup: () => void saveTo("cerberus-backup.cerb", (dest) => ipc.backupCreate(dest), t("palette.done.backup")),
     cycleTheme: prefs.cycleTheme,
     showShortcuts: () => openOverlay("shortcuts"),

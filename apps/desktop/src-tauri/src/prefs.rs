@@ -20,13 +20,26 @@ const FILE: &str = "desktop-prefs.json";
 pub struct AppPaths {
     /// The data directory.
     pub data_dir: PathBuf,
+    /// The folder of the files that agents on this computer read (`~/.config/cerberus`).
+    pub agent_dir: PathBuf,
 }
 
 impl AppPaths {
     /// Paths under `data_dir`.
     #[must_use]
-    pub const fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+    pub fn new(data_dir: PathBuf) -> Self {
+        let agent_dir = data_dir.join("agent");
+        Self {
+            data_dir,
+            agent_dir,
+        }
+    }
+
+    /// With `agent_dir` as the folder of the agent files.
+    #[must_use]
+    pub fn with_agent_dir(mut self, agent_dir: PathBuf) -> Self {
+        self.agent_dir = agent_dir;
+        self
     }
 
     /// The vault file.

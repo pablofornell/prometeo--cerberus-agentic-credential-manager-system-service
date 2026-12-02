@@ -73,7 +73,7 @@ fn bindings_file_is_up_to_date() {
 #[test]
 fn every_documented_command_exists_and_nothing_is_undocumented_but_the_added_ones() {
     let documented = documented_commands();
-    assert_eq!(documented.len(), 84, "interfaces.md lists 84 commands");
+    assert_eq!(documented.len(), 87, "interfaces.md lists 87 commands");
     let ours: BTreeSet<String> = ALL_COMMANDS.iter().map(|s| (*s).to_owned()).collect();
     let missing: Vec<_> = documented.difference(&ours).collect();
     assert!(missing.is_empty(), "missing commands: {missing:?}");
@@ -221,7 +221,7 @@ fn remote_arm_matches_the_allowlist() {
     assert!(plain.is_subset(&all), "{plain:?}");
     assert_eq!(
         plain.len() + forwarded.len() + both.len(),
-        86,
+        89,
         "every `ipc!` command is counted"
     );
 }
@@ -262,7 +262,16 @@ fn capability_files_match_the_label_guard() {
 fn every_command_checks_its_window_label_first() {
     let mut sources = String::new();
     for file in [
-        "vault", "items", "agents", "policy", "restore", "system", "csv", "rustdesk", "remote",
+        "vault",
+        "items",
+        "agents",
+        "agent_files",
+        "policy",
+        "restore",
+        "system",
+        "csv",
+        "rustdesk",
+        "remote",
     ] {
         sources.push_str(&read(&format!("src/ops/{file}.rs")));
     }

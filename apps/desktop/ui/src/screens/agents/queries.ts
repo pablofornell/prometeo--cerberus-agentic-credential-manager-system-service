@@ -1,3 +1,4 @@
+import type { AgentFilesView_Serialize } from "../../bindings";
 import { ipc } from "../../ipc/client";
 import { qk } from "../../ipc/keys";
 import { useIpcQuery, useRemoteOverview } from "../../ipc/queries";
@@ -15,9 +16,12 @@ export const useAgentGrants = (agentId: string | null) =>
 export const useSnippets = (agentId: string) =>
   useIpcQuery(["agent-snippets", agentId], () => ipc.agentSnippets(agentId));
 
+/** The file paths of this computer for the prompt and the snippets. They only improve the text, so a failure is not shown. */
+export const useAgentFiles = (enabled = true) => useIpcQuery(["agent-files"], () => ipc.agentFiles(), { enabled });
+
 export interface ConnectionFacts {
   /** What the prompt needs: the address and the CA pin of the server an agent connects to. */
-  facts: { url: string; pin: string; vault?: string | null } | null;
+  facts: { url: string; pin: string; vault?: string | null; files?: AgentFilesView_Serialize | null } | null;
   pending: boolean;
   error: unknown;
   retry: () => void;
@@ -32,18 +36,20 @@ export function useConnectionFacts(enabled = true): ConnectionFacts {
   const networkLocalOnly = useRemoteUnsupported("network_status");
   const network = useIpcQuery(dashKeys.network(), () => ipc.networkStatus(), { enabled: enabled && !networkLocalOnly });
   const overview = useRemoteOverview(enabled && remote !== null);
+  const agentFiles = useAgentFiles(enabled);
+  const files = agentFiles.data ?? null;
   if (remote) {
     const profile = overview.data?.profiles.find((p) => p.id === remote.profile_id);
     return {
-      facts: profile ? { url: profile.url, pin: profile.ca_pin, vault: profile.vault } : null,
-      pending: overview.isPending,
+      facts: profile ? { url: profile.url, pin: profile.ca_pin, vault: profile.vault, files } : null,
+      pending: overview.isPending || agentFiles.isLoading,
       error: overview.error,
       retry: () => void overview.refetch(),
     };
   }
   return {
-    facts: network.data ? { url: serverUrl(network.data), pin: network.data.pin } : null,
-    pending: network.isPending,
+    facts: network.data ? { url: serverUrl(network.data), pin: network.data.pin, files } : null,
+    pending: network.isPending || agentFiles.isLoading,
     error: network.error,
     retry: () => void network.refetch(),
   };

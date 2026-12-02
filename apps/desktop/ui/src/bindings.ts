@@ -57,6 +57,9 @@ export const commands = {
 	agentKeyRevoke: (keyId: string, options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("agent_key_revoke", { keyId }, options)),
 	agentIssueClientCert: (keyId: string, destDir: string, options?: InvokeOptions) => typedError<IssuedClientCert, IpcError_Serialize>(__TAURI_INVOKE("agent_issue_client_cert", { keyId, destDir }, options)),
 	agentSnippets: (agentId: string, options?: InvokeOptions) => typedError<Snippets, IpcError_Serialize>(__TAURI_INVOKE("agent_snippets", { agentId }, options)),
+	agentFiles: (options?: InvokeOptions) => typedError<AgentFilesView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("agent_files", undefined, options)),
+	agentTokenSave: (replace: boolean, options?: InvokeOptions) => typedError<string, IpcError_Serialize>(__TAURI_INVOKE("agent_token_save", { replace }, options)),
+	agentCaSave: (options?: InvokeOptions) => typedError<string, IpcError_Serialize>(__TAURI_INVOKE("agent_ca_save", undefined, options)),
 	grantList: (agentId: string | null, options?: InvokeOptions) => typedError<GrantView_Serialize[], IpcError_Serialize>(__TAURI_INVOKE("grant_list", { agentId }, options)),
 	grantPut: (input: GrantInputView_Deserialize, options?: InvokeOptions) => typedError<GrantView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("grant_put", { input }, options)),
 	grantDelete: (grant: string, options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("grant_delete", { grant }, options)),
@@ -256,6 +259,41 @@ export type AgentCreated_Serialize = {
 	agent: AgentView_Serialize,
 	/**  The token text. */
 	token: Secret,
+};
+
+/**  Result of `agent_files`: where agents on this computer read their files, and the programs installed with the app. */
+export type AgentFilesView = AgentFilesView_Serialize | AgentFilesView_Deserialize;
+
+/**  Result of `agent_files`: where agents on this computer read their files, and the programs installed with the app. */
+export type AgentFilesView_Deserialize = {
+	/**  `linux`, `macos` or `windows`. */
+	os: string,
+	/**  The folder. */
+	dir: string,
+	/**  The token files without the ending: the one of an agent is `<token_base>-<agent ID>`. */
+	token_base: string,
+	/**  The CA certificate. */
+	ca_file: string,
+	/**  `cerberus-mcp`, when it is installed next to the app. */
+	mcp_program?: string | null,
+	/**  `cerberus`, when it is installed next to the app. */
+	cli_program?: string | null,
+};
+
+/**  Result of `agent_files`: where agents on this computer read their files, and the programs installed with the app. */
+export type AgentFilesView_Serialize = {
+	/**  `linux`, `macos` or `windows`. */
+	os: string,
+	/**  The folder. */
+	dir: string,
+	/**  The token files without the ending: the one of an agent is `<token_base>-<agent ID>`. */
+	token_base: string,
+	/**  The CA certificate. */
+	ca_file: string,
+	/**  `cerberus-mcp`, when it is installed next to the app. */
+	mcp_program: string | null,
+	/**  `cerberus`, when it is installed next to the app. */
+	cli_program: string | null,
 };
 
 /**  Name and description of an agent. */

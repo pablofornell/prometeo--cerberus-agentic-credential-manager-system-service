@@ -2,7 +2,7 @@
 // permissions) and by the crate (`guard.rs`), so it has no `use` and no docs lint here.
 
 /// Every IPC command, in the order of `docs/interfaces.md` section 9, then the added ones.
-pub const ALL_COMMANDS: [&str; 91] = [
+pub const ALL_COMMANDS: [&str; 94] = [
     "vault_status",
     "vault_list_operators",
     "vault_create",
@@ -100,6 +100,10 @@ pub const ALL_COMMANDS: [&str; 91] = [
     "usb_key_drives",
     "usb_key_create",
     "usb_key_remove",
+    // The files that agents on this computer read (token, CA certificate), and their paths.
+    "agent_files",
+    "agent_token_save",
+    "agent_ca_save",
 ];
 
 /// The commands the approval window may call. Every other command is for the main window only.

@@ -496,6 +496,52 @@ async fn held_values_do_not_survive_a_new_unlock() {
 }
 
 #[tokio::test]
+async fn the_agent_files_are_written_where_the_prompt_says() {
+    let f = fixture().await;
+    create_vault(&f).await;
+    let files = ops::agent_files(&f.state, MAIN).await.expect("files");
+    // No token was made in this unlock.
+    assert_eq!(
+        code(ops::agent_token_save(&f.state, MAIN, false).await),
+        "not_found"
+    );
+    let kind = cerberus_desktop::dto::OneTimeKind::AgentToken;
+    let agent = "018f2c4a-7b1e-7c3d-9a2b-1c2d3e4f5a6b";
+    let token = |c: &str| format!("cvt_{agent}.{}A", c.repeat(42));
+    let (one, two) = (token("A"), token("B"));
+    f.state.set_one_time(kind, &one).await;
+    let path = ops::agent_token_save(&f.state, MAIN, false)
+        .await
+        .expect("save");
+    assert_eq!(path, format!("{}-{agent}", files.token_base));
+    assert_eq!(std::fs::read_to_string(&path).expect("token"), one);
+    f.state.set_one_time(kind, &two).await;
+    assert_eq!(
+        code(ops::agent_token_save(&f.state, MAIN, false).await),
+        "conflict"
+    );
+    ops::agent_token_save(&f.state, MAIN, true)
+        .await
+        .expect("replace");
+    assert_eq!(std::fs::read_to_string(&path).expect("token"), two);
+    let ca = ops::agent_ca_save(&f.state, MAIN).await.expect("ca");
+    assert_eq!(ca, files.ca_file);
+    assert!(
+        std::fs::read_to_string(&ca)
+            .expect("ca")
+            .contains("BEGIN CERTIFICATE")
+    );
+    assert_eq!(
+        code(ops::agent_token_save(&f.state, "approval", true).await),
+        "window_not_allowed"
+    );
+    // A closed vault gives neither.
+    ops::vault_lock(&f.state, MAIN).await.expect("lock");
+    assert!(ops::agent_token_save(&f.state, MAIN, true).await.is_err());
+    assert!(ops::agent_ca_save(&f.state, MAIN).await.is_err());
+}
+
+#[tokio::test]
 async fn vault_create_starts_the_https_server() {
     let f = fixture().await;
     assert_eq!(code(ops::network_status(&f.state, MAIN).await), "no_vault");

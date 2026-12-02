@@ -8,6 +8,7 @@
 //! allowlist make that call through the shared handler in `cerberus_admin::handlers`, the same
 //! one the admin API of `cerberusd` runs (ADR-0034).
 
+mod agent_files;
 mod agents;
 mod csv;
 mod files;
@@ -20,6 +21,7 @@ mod rustdesk;
 mod system;
 mod vault;
 
+pub use agent_files::*;
 pub use agents::*;
 pub use csv::*;
 pub use generate::CharClass;

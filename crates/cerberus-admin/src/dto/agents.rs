@@ -158,6 +158,23 @@ pub struct IssuedClientCert {
     pub sha256: String,
 }
 
+/// Result of `agent_files`: where agents on this computer read their files, and the programs installed with the app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AgentFilesView {
+    /// `linux`, `macos` or `windows`.
+    pub os: String,
+    /// The folder.
+    pub dir: String,
+    /// The token files without the ending: the one of an agent is `<token_base>-<agent ID>`.
+    pub token_base: String,
+    /// The CA certificate.
+    pub ca_file: String,
+    /// `cerberus-mcp`, when it is installed next to the app.
+    pub mcp_program: Option<String>,
+    /// `cerberus`, when it is installed next to the app.
+    pub cli_program: Option<String>,
+}
+
 /// Result of `agent_snippets`. Nothing here holds a token: the snippets name `$CERBERUS_TOKEN`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Snippets {

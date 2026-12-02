@@ -235,16 +235,36 @@ pub async fn agent_snippets(
         .into_iter()
         .find(|agent| agent.id == agent_id)
         .ok_or(cerberus_core::CoreError::NotFound)?;
+    let ca = state.inner.paths.agent_dir.join("ca.pem");
+    let ca = ca.display();
     let base = format!("https://localhost:{}", state.prefs().port);
     Ok(Snippets {
         mcp_json: format!(
             "{{\n  \"mcpServers\": {{\n    \"cerberus\": {{\n      \"url\": \"{base}/mcp\",\n      \"headers\": {{ \"Authorization\": \"Bearer ${{CERBERUS_TOKEN}}\" }}\n    }}\n  }}\n}}\n"
         ),
-        curl: format!(
-            "curl --cacert cerberus-ca.pem -H \"Authorization: Bearer $CERBERUS_TOKEN\" {base}/v1/status\n"
-        ),
-        env: format!(
-            "export CERBERUS_URL={base}\nexport CERBERUS_AGENT_ID={agent_id}\nexport CERBERUS_TOKEN=<paste the token here>\nexport NODE_EXTRA_CA_CERTS=/path/to/cerberus-ca.pem\n"
-        ),
+        curl: if cfg!(windows) {
+            format!(
+                "curl.exe --ssl-no-revoke --cacert \"{ca}\" -H \"Authorization: Bearer $env:CERBERUS_TOKEN\" {base}/v1/status\n"
+            )
+        } else {
+            format!(
+                "curl --cacert \"{ca}\" -H \"Authorization: Bearer $CERBERUS_TOKEN\" {base}/v1/status\n"
+            )
+        },
+        env: [
+            ("CERBERUS_URL", base.clone()),
+            ("CERBERUS_AGENT_ID", agent_id.to_string()),
+            ("CERBERUS_TOKEN", "<paste the token here>".to_owned()),
+            ("NODE_EXTRA_CA_CERTS", ca.to_string()),
+        ]
+        .iter()
+        .map(|(name, value)| {
+            if cfg!(windows) {
+                format!("$env:{name} = \"{value}\"\n")
+            } else {
+                format!("export {name}=\"{value}\"\n")
+            }
+        })
+        .collect(),
     })
 }

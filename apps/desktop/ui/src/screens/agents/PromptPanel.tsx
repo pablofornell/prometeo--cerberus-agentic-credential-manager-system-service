@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Button, ErrorState, Notice, Panel, Skeleton, Tabs } from "../../ui";
+import { ipc, isIpcFailure } from "../../ipc/client";
+import { Button, ErrorState, errorText, Notice, Panel, Skeleton, Tabs, useToast } from "../../ui";
 import { useAgentsT } from "./format";
 import { useConnectionFacts } from "./queries";
 import { buildAgentPrompt, type PromptClient } from "./prompt";
@@ -21,6 +22,14 @@ export function AgentPromptPanel({ agent, className }: Props) {
   const s = useAgentsT();
   const connection = useConnectionFacts();
   const copy = useCopy(s("prompt.copied"), s("prompt.copyFailed"));
+  const toast = useToast();
+  const saveCa = async () => {
+    try {
+      toast.push({ tone: "success", title: s("ca.saved"), detail: await ipc.agentCaSave() });
+    } catch (error) {
+      toast.push({ tone: "error", title: s("ca.saveFailed"), detail: isIpcFailure(error) ? errorText(error.error) : undefined });
+    }
+  };
   const [client, setClient] = useState<PromptClient>("claude-code");
   const [open, setOpen] = useState(false);
   const { facts } = connection;
@@ -78,9 +87,14 @@ export function AgentPromptPanel({ agent, className }: Props) {
       title={s("prompt.title")}
       actions={
         prompts && (
-          <Button size="sm" variant="primary" icon="copy" onClick={() => void copy(prompts[client])}>
-            {s("prompt.copy")}
-          </Button>
+          <>
+            <Button size="sm" icon="download" onClick={() => void saveCa()}>
+              {s("ca.save")}
+            </Button>
+            <Button size="sm" variant="primary" icon="copy" onClick={() => void copy(prompts[client])}>
+              {s("prompt.copy")}
+            </Button>
+          </>
         )
       }
     >

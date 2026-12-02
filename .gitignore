@@ -39,3 +39,6 @@ dist/
 # Browser automation scratch output
 .playwright-cli/
 .dccs/
+
+# Programs that `just package` puts into the installers.
+/apps/desktop/src-tauri/binaries/

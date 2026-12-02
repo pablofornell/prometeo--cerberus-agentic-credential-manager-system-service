@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the `just` CI recipes inside a Debian-based build container, such as a DCCS build node (`dccs_run`, profile
+# Run the `just` CI recipes inside a Debian-based build container, such as a Barbecue build node (`dccs_run`, profile
 # `tauri`). Installs the tools the image lacks into target/ci-tools, which persists with target/ between jobs.
 #
 #   bash scripts/node-ci.sh check        every `just check` step; one failure does not stop the others
@@ -37,7 +37,8 @@ setup_tools() {
     apt-get update -qq && apt-get install -y -qq jq > /dev/null
   fi
   if ! command -v pnpm > /dev/null || [ "$(pnpm --version)" != "$PNPM_VERSION" ]; then
-    npm install --global --silent "pnpm@$PNPM_VERSION"
+    # Into our own folder: the image can have another pnpm, and npm refuses to replace it.
+    npm install --global --silent --prefix "$TOOLS" "pnpm@$PNPM_VERSION"
   fi
   local tool
   for tool in just cargo-deny cargo-audit; do

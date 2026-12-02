@@ -108,6 +108,7 @@ impl ClientConfig {
                     .token_file
                     .clone()
                     .or_else(|| get("CERBERUS_TOKEN_FILE").map(PathBuf::from))
+                    .map(|path| expand_home(path, &env))
                     .or_else(|| default_token_file(&env))
                     .ok_or_else(|| config("no token: set CERBERUS_TOKEN or CERBERUS_TOKEN_FILE"))?;
                 read_token_file(&path)?
@@ -117,7 +118,8 @@ impl ClientConfig {
         let ca_file = overrides
             .ca_file
             .clone()
-            .or_else(|| get("CERBERUS_CA_FILE").map(PathBuf::from));
+            .or_else(|| get("CERBERUS_CA_FILE").map(PathBuf::from))
+            .map(|path| expand_home(path, &env));
         let ca_pin = overrides.ca_pin.clone().or_else(|| get("CERBERUS_CA_PIN"));
         let trust = match (ca_file, ca_pin) {
             (Some(ca), Some(pin)) => Trust::CaFileAndPin { ca, pin },
@@ -138,6 +140,8 @@ impl ClientConfig {
             },
             _ => return Err(config("set both the client certificate and its key")),
         };
+        let client_cert =
+            client_cert.map(|(cert, key)| (expand_home(cert, &env), expand_home(key, &env)));
         Ok(Self {
             base_url,
             token,
@@ -195,15 +199,33 @@ fn check_token(text: String) -> Result<WireSecret, ClientError> {
     Ok(secret)
 }
 
+/// The home folder of the person: `HOME`, or `USERPROFILE` on Windows.
+fn home(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let get = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        get("USERPROFILE").or_else(|| get("HOME"))
+    } else {
+        get("HOME")
+    }
+}
+
+/// Replaces a leading `~` with the home folder. The settings of an MCP host reach the program without a shell, so nothing
+/// else expands it. `~user` and a `~` in the middle stay as they are.
+fn expand_home(path: PathBuf, env: &impl Fn(&str) -> Option<String>) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) => match home(env) {
+            Some(home) => home.join(rest),
+            None => path,
+        },
+        Err(_) => path,
+    }
+}
+
 fn default_token_file(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let base = env("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| {
-            env("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|home| PathBuf::from(home).join(".config"))
-        })?;
+        .or_else(|| home(env).map(|home| home.join(".config")))?;
     let path = base.join("cerberus").join("token");
     path.is_file().then_some(path)
 }
@@ -304,6 +326,47 @@ mod tests {
                 ("CERBERUS_URL", "https://h:1/v")
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_leading_tilde_is_the_home_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join("token");
+        std::fs::write(&token, TOKEN).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let home = dir.path().to_str().unwrap();
+        let cfg = ClientConfig::from_lookup(
+            &Overrides::default(),
+            env(&[
+                ("HOME", home),
+                ("USERPROFILE", home),
+                ("CERBERUS_TOKEN_FILE", "~/token"),
+                ("CERBERUS_CA_FILE", "~/a/ca.pem"),
+                ("CERBERUS_CLIENT_CERT", "~/c.crt"),
+                ("CERBERUS_CLIENT_KEY", "~/c.key"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(cfg.token.expose(), TOKEN);
+        assert!(matches!(cfg.trust, Trust::CaFile(ca) if ca == dir.path().join("a/ca.pem")));
+        assert_eq!(
+            cfg.client_cert,
+            Some((dir.path().join("c.crt"), dir.path().join("c.key")))
+        );
+        let pairs = [("HOME", home), ("USERPROFILE", home)];
+        let lookup = env(&pairs);
+        for same in ["~other/x", "/a/~/x", "rel/x"] {
+            assert_eq!(expand_home(PathBuf::from(same), &lookup), Path::new(same));
+        }
+        assert_eq!(
+            expand_home(PathBuf::from("~/x"), &env(&[])),
+            Path::new("~/x"),
+            "no home folder"
         );
     }
 

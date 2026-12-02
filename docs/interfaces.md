@@ -1528,6 +1528,9 @@ before any network call (DEC-RM-11). The list is `cerberus_admin::remote::REMOTE
 | `agent_key_revoke` | `{ key_id } → ()` | main | operator | local |
 | `agent_issue_client_cert` | `{ key_id, dest_dir } → { cert_path, key_path, sha256 }` | main | owner | local |
 | `agent_snippets` | `{ agent_id } → Snippets { mcp_json, curl, env }` (no token inside) | main | viewer | local |
+| `agent_files` | `() → AgentFilesView { os, dir, token_base, ca_file, mcp_program?, cli_program? }` (paths on this computer; reads no file) | main | — | desktop |
+| `agent_token_save` | `{ replace } → path` (writes the held one-time agent token to `<token_base>-<agent ID>`, the ID in the token; `conflict` when there is one and `replace` is false) | main | operator | local |
+| `agent_ca_save` | `() → path` (writes the CA certificate next to the token file) | main | viewer | desktop |
 | `grant_list` | `{ agent_id? } → Vec<Grant>` | main | viewer | session |
 | `grant_put` | `{ input: GrantInput } → Grant` (`allow_prod_auto` needs owner) | main | operator | session |
 | `grant_delete` | `{ id } → ()` | main | operator | session |

@@ -106,6 +106,9 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::agent_key_revoke,
             commands::agent_issue_client_cert,
             commands::agent_snippets,
+            commands::agent_files,
+            commands::agent_token_save,
+            commands::agent_ca_save,
             commands::grant_list,
             commands::grant_put,
             commands::grant_delete,
@@ -190,9 +193,15 @@ fn setup(
 ) -> Result<(), Box<dyn std::error::Error>> {
     builder.mount_events(app);
     let data_dir = app.path().app_data_dir()?;
+    // Where `cerberus` and `cerberus-mcp` look: the same rule as in `cerberus-client`.
+    let config = match std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => app.path().home_dir()?.join(".config"),
+    };
+    let agent_dir = config.join("cerberus");
     let shell = Arc::new(shell::TauriShell::new(app.handle().clone()));
     let state = tauri::async_runtime::block_on(DesktopState::open(
-        AppPaths::new(data_dir),
+        AppPaths::new(data_dir).with_agent_dir(agent_dir),
         shell,
         StateOptions::default(),
     ))?;

@@ -157,6 +157,20 @@ enum Command {
         #[arg(long)]
         max_uses: Option<u32>,
     },
+    /// Store many secrets from JSON lines. Prints IDs and titles, never a value.
+    ///
+    /// Each line is one item: {"workspace": "...", "title": "...", "environment": "dev", "payload": {"kind": "web_login",
+    /// "username": "...", "password": "..."}}. Every line is checked before the first one is stored.
+    Import {
+        /// File to read. Without it, standard input.
+        file: Option<PathBuf>,
+        /// Check every line and store nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the first N items: the ones that an import that stopped already stored.
+        #[arg(long, default_value_t = 0, value_name = "N")]
+        skip: usize,
+    },
     /// Get the current TOTP code. Hidden unless you pass --show-secret.
     Totp {
         /// Item ID.
@@ -325,6 +339,11 @@ async fn execute(cli: Cli) -> i32 {
             )
             .await
         }
+        Command::Import {
+            file,
+            dry_run,
+            skip,
+        } => commands::import(&client, file.as_deref(), dry_run, skip).await,
         Command::Totp {
             id,
             purpose,

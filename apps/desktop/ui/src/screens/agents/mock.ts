@@ -80,6 +80,16 @@ export function agentHandlers(): MockHandlers {
       replace({ ...agent, keys: agent.keys.map((k) => (k.id === keyId ? { ...k, revoked_at: secondsFromNow(0) } : k)) });
       return null;
     },
+    agent_files: () => ({
+      os: "linux",
+      dir: "/home/you/.config/cerberus",
+      token_base: "/home/you/.config/cerberus/token",
+      ca_file: "/home/you/.config/cerberus/ca.pem",
+      mcp_program: "/usr/bin/cerberus-mcp",
+      cli_program: "/usr/bin/cerberus",
+    }),
+    agent_token_save: () => "/home/you/.config/cerberus/token-demo-agent",
+    agent_ca_save: () => "/home/you/.config/cerberus/ca.pem",
     agent_snippets: (args) => {
       find(text(args, "agentId"));
       return {

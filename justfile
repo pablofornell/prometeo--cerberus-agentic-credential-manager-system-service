@@ -159,7 +159,14 @@ package-binaries:
 package *args: node-check ui-install
     #!/usr/bin/env bash
     set -euo pipefail
-    (cd apps/desktop && cargo tauri build --ci {{args}})
+    # `cerberus` and `cerberus-mcp` go into the installers. Only this recipe reads tauri.bundle.conf.json, because Tauri wants
+    # the files there at every build, `cargo check` too. Tauri looks for them with the target triple in the name.
+    host=$(rustc -vV | sed -n 's/^host: //p')
+    exe=""; case "$host" in *windows*) exe=".exe" ;; esac
+    cargo build --release --locked -p cerberus-client -p cerberus-mcp
+    mkdir -p apps/desktop/src-tauri/binaries
+    for b in cerberus cerberus-mcp; do cp "target/release/${b}${exe}" "apps/desktop/src-tauri/binaries/${b}-${host}${exe}"; done
+    (cd apps/desktop && cargo tauri build --ci --config src-tauri/tauri.bundle.conf.json {{args}})
     mkdir -p "{{dist}}"
     find target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*-setup.exe' \) \
       -exec cp -v {} "{{dist}}/" \;

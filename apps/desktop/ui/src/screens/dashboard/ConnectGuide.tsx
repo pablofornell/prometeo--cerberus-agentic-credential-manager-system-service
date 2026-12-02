@@ -77,26 +77,37 @@ export function ConnectGuide({ open, onOpenChange }: Props) {
   const [method, setMethod] = useState<Method>("mcp");
   const network = useQuery({ queryKey: dashKeys.network(), queryFn: () => ipc.networkStatus(), enabled: open });
 
+  const agentFiles = useQuery({ queryKey: ["agent-files"], queryFn: () => ipc.agentFiles(), enabled: open });
+  const files = agentFiles.data;
+
+  const saveCa = async () => {
+    try {
+      toast.push({ tone: "success", title: m("connect.step2.saved"), detail: await ipc.agentCaSave() });
+    } catch (error) {
+      toast.push({ tone: "error", title: m("connect.step2.failed"), detail: isIpcFailure(error) ? errorText(error.error) : undefined });
+    }
+  };
+
   const exportCa = async () => {
     try {
-      const dest = await pickSavePath("cerberus-ca.pem");
+      const dest = await pickSavePath("ca.pem");
       if (dest === null) return;
       await ipc.tlsExportCa(dest);
       toast.push({ tone: "success", title: m("connect.step2.done") });
     } catch (error) {
-      toast.push({ tone: "error", title: m("connect.copyFailed"), detail: isIpcFailure(error) ? errorText(error.error) : undefined });
+      toast.push({ tone: "error", title: m("connect.step2.failed"), detail: isIpcFailure(error) ? errorText(error.error) : undefined });
     }
   };
 
   const body = () => {
-    if (network.isPending) return <Skeleton label={m("connect.loading")} rows={3} />;
+    if (network.isPending || agentFiles.isLoading) return <Skeleton label={m("connect.loading")} rows={3} />;
     if (network.isError) return <ErrorState action={m("connect.error.action")} error={network.error} onRetry={() => void network.refetch()} />;
     const net = network.data;
     const url = serverUrl(net);
     const panels: Record<Method, { intro: string; after: string; snippets: Snippet[] }> = {
-      mcp: { intro: m("connect.mcp.intro"), after: m("connect.mcp.after"), snippets: mcpSnippets(url, net.pin) },
-      rest: { intro: m("connect.rest.intro"), after: m("connect.rest.after"), snippets: restSnippets(url) },
-      cli: { intro: m("connect.cli.intro"), after: m("connect.cli.after"), snippets: cliSnippets(url, net.pin) },
+      mcp: { intro: m("connect.mcp.intro"), after: m("connect.mcp.after"), snippets: mcpSnippets(url, net.pin, null, files) },
+      rest: { intro: m("connect.rest.intro"), after: m("connect.rest.after"), snippets: restSnippets(url, files) },
+      cli: { intro: m("connect.cli.intro"), after: m("connect.cli.after"), snippets: cliSnippets(url, net.pin, null, files) },
     };
     const panel = (id: Method) => (
       <div className="tab-body">
@@ -139,8 +150,11 @@ export function ConnectGuide({ open, onOpenChange }: Props) {
           <li>
             <span className="step-title">{m("connect.step2")}</span>
             <span className="small muted">{m("connect.step2.hint")}</span>
-            <span>
-              <Button size="sm" icon="download" onClick={() => void exportCa()}>
+            <span className="row-inline">
+              <Button size="sm" variant="primary" icon="download" onClick={() => void saveCa()}>
+                {m("connect.step2.save")}
+              </Button>
+              <Button size="sm" onClick={() => void exportCa()}>
                 {m("connect.step2.action")}
               </Button>
             </span>

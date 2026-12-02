@@ -357,6 +357,87 @@ pub async fn store(client: &Client, args: StoreArgs) -> Result<(), ClientError> 
     emit_json(&created)
 }
 
+/// Biggest import, in bytes.
+const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Reads the import. The buffer is zeroized on drop.
+fn read_import(file: Option<&std::path::Path>) -> Result<Zeroizing<String>, ClientError> {
+    let mut input = Zeroizing::new(String::new());
+    let limit = MAX_IMPORT_BYTES + 1;
+    match file {
+        Some(path) => std::fs::File::open(path)
+            .map_err(|_| bad_input("the import file cannot be read"))?
+            .take(limit)
+            .read_to_string(&mut input),
+        None => std::io::stdin()
+            .lock()
+            .take(limit)
+            .read_to_string(&mut input),
+    }
+    .map_err(|_| bad_input("the import is not readable UTF-8 text"))?;
+    if input.len() as u64 > MAX_IMPORT_BYTES {
+        return Err(bad_input("the import is larger than 8 MiB"));
+    }
+    Ok(input)
+}
+
+/// Parses every line that is not blank. An error names the line and never quotes it: a JSON error text can hold a value.
+fn parse_import(input: &str) -> Result<Vec<(usize, CreateItemRequest)>, ClientError> {
+    // Windows tools often write a byte order mark first.
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let items = input
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(index, line)| {
+            serde_json::from_str(line)
+                .map(|item| (index + 1, item))
+                .map_err(|_| bad_input(&format!("line {} is not an item", index + 1)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if items.is_empty() {
+        return Err(bad_input("the import has no items"));
+    }
+    Ok(items)
+}
+
+pub async fn import(
+    client: &Client,
+    file: Option<&std::path::Path>,
+    dry_run: bool,
+    skip: usize,
+) -> Result<(), ClientError> {
+    let items = {
+        let input = read_import(file)?;
+        parse_import(&input)?
+    };
+    if skip >= items.len() {
+        return Err(bad_input("--skip leaves no items"));
+    }
+    if dry_run {
+        emit(&format!(
+            "{} items are valid. Nothing was stored.",
+            items.len() - skip
+        ));
+        return Ok(());
+    }
+    for (done, (line, item)) in items.iter().enumerate().skip(skip) {
+        match client.create_item(item).await {
+            Ok(created) => emit(&format!("{}  {}", created.item.id, item.title)),
+            Err(error) => {
+                // After a lost connection the server may have stored this item, so the text does not say it did not.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "cerberus: stopped at line {line}; {done} items before it are done. If that item is not in the vault, \
+                     run again with --skip {done}"
+                );
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments, reason = "one argument per CLI option")]
 pub async fn run(
     client: &Client,

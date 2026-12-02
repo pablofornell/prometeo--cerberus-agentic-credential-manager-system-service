@@ -43,7 +43,7 @@ pub fn profile_dir(paths: &AppPaths, id: &str) -> IpcResult<PathBuf> {
     Ok(paths.remote_root().join(id.to_string()))
 }
 
-fn private_dir(path: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

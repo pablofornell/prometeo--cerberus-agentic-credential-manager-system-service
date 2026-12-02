@@ -59,7 +59,7 @@ export function NetworkSection({ can }: { can: Can }) {
   const exportCa = async () => {
     setError(null);
     try {
-      const dest = await pickSavePath("cerberus-ca.pem");
+      const dest = await pickSavePath("ca.pem");
       if (!dest) return;
       await ipc.tlsExportCa(dest);
       toast.push({ tone: "success", title: t("ca.saved") });
