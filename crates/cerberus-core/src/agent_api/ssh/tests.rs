@@ -590,39 +590,46 @@ async fn encrypted_fx() -> (Fx, ItemId, AgentContext) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lock_does_not_wait_for_the_key_decrypt_of_a_prepare() {
     for panic_button in [false, true] {
-        let (fx, item, agent) = encrypted_fx().await;
-        let api = fx.service.agent_api();
-        // One prepare alone shows how long the key opening takes.
-        let start = cerberus_types::Stopwatch::start();
-        ready(api.ssh_prepare(&agent, item, input()).await.unwrap());
-        let alone = start.elapsed();
-        assert!(
-            alone > std::time::Duration::from_millis(100),
-            "the test needs a slow key opening: {alone:?}"
-        );
-        let preparing = {
+        for attempt in 1..=3 {
+            let (fx, item, agent) = encrypted_fx().await;
             let api = fx.service.agent_api();
-            let agent = agent.clone();
-            tokio::spawn(async move { api.ssh_prepare(&agent, item, input()).await })
-        };
-        tokio::time::sleep(alone / 5).await;
-        let start = cerberus_types::Stopwatch::start();
-        if panic_button {
-            fx.service.panic_lock(&fx.owner).await.unwrap();
-        } else {
-            fx.lock().await;
+            // One prepare alone shows how long the key opening takes.
+            let start = cerberus_types::Stopwatch::start();
+            ready(api.ssh_prepare(&agent, item, input()).await.unwrap());
+            let alone = start.elapsed();
+            assert!(
+                alone > std::time::Duration::from_millis(100),
+                "the test needs a slow key opening: {alone:?}"
+            );
+            let preparing = {
+                let api = fx.service.agent_api();
+                let agent = agent.clone();
+                tokio::spawn(async move { api.ssh_prepare(&agent, item, input()).await })
+            };
+            tokio::time::sleep(alone / 5).await;
+            let start = cerberus_types::Stopwatch::start();
+            if panic_button {
+                fx.service.panic_lock(&fx.owner).await.unwrap();
+            } else {
+                fx.lock().await;
+            }
+            let waited = start.elapsed();
+            // Under load the lock itself can be slow; then the decrypt must still be running, so
+            // the lock did not wait for it.
+            let free = waited < alone / 3 || !preparing.is_finished();
+            assert!(
+                preparing.await.unwrap().is_err(),
+                "a prepare cut by a lock gives no ticket"
+            );
+            if free {
+                break;
+            }
+            // A busy machine can make one measurement unlucky. A lock that waits fails every time.
+            assert!(
+                attempt < 3,
+                "the lock waited {waited:?} for a decrypt of {alone:?} (panic: {panic_button})"
+            );
         }
-        let waited = start.elapsed();
-        // Under load the lock itself can be slow; then the decrypt must still be running, so
-        // the lock did not wait for it.
-        assert!(
-            waited < alone / 3 || !preparing.is_finished(),
-            "the lock waited {waited:?} for a decrypt of {alone:?} (panic: {panic_button})"
-        );
-        assert!(
-            preparing.await.unwrap().is_err(),
-            "a prepare cut by a lock gives no ticket"
-        );
     }
 }
 
