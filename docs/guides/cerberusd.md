@@ -163,6 +163,11 @@ sudo -u cerberus cerberusd --config /etc/cerberus/cerberusd.toml status
 It prints the daemon version, the address and `vault locked` or `vault unlocked`, then the CA pin and SHA-256
 fingerprint, and whether the admin API is on with the number of enrolled clients.
 
+For a container health check or a deploy pipeline use `cerberusd healthcheck`, run as the daemon user. It needs no
+passphrase and no client certificate, so it also works with `require_mtls`. It prints `healthy: no_vault`,
+`healthy: locked` or `healthy: unlocked` with exit code 0, and exits with 1 when the daemon does not work. A daemon
+that waits for its first client (section 2) is healthy.
+
 ## 4. Trust the CA
 
 **Custom certificate.** The daemon config has no setting for your own certificate: you load it in the desktop app

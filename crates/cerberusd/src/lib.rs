@@ -5,6 +5,7 @@ pub mod admin;
 pub mod backup;
 pub mod config;
 pub mod daemon;
+pub mod healthcheck;
 pub mod https;
 pub mod logging;
 pub mod setup;

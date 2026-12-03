@@ -554,6 +554,86 @@ async fn the_setup_code_and_status_commands() {
     assert!(run.await.expect("join").expect("serve").is_some());
 }
 
+/// DEC-SRV-4: `cerberusd healthcheck` with no daemon, with no vault yet, unlocked, locked (with mTLS required, and no
+/// client certificate), and stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_healthcheck_command_needs_no_vault_and_no_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, path) = config_for(dir.path(), true, "require_mtls = true");
+    let check = || {
+        let path = path.clone();
+        async move {
+            let out = tokio::task::spawn_blocking(move || binary(&path, &["healthcheck"]))
+                .await
+                .unwrap();
+            let said = String::from_utf8(out.stdout).unwrap();
+            (out.status.success(), said.trim().to_owned())
+        }
+    };
+    assert!(!check().await.0, "no daemon");
+
+    let (stop, run, ready) = start(&config);
+    drop(ready.await.expect("ready"));
+    assert_eq!(check().await, (true, "healthy: no_vault".to_owned()));
+    let code = code_of(&config);
+    setup(&code, &request(PHRASE)).await.expect("setup");
+    wait_served(&config).await;
+    // The listener of the new vault starts a moment after the socket.
+    let mut last = check().await;
+    for _ in 0..100 {
+        if last.0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        last = check().await;
+    }
+    assert_eq!(last, (true, "healthy: unlocked".to_owned()));
+    stop.send(()).expect("stop");
+    assert!(run.await.expect("join").expect("serve").is_some());
+    assert!(!check().await.0, "a vault, but no daemon");
+
+    // A restart: the vault is locked.
+    let (stop, run, ready) = start(&config);
+    drop(ready.await.expect("ready"));
+    assert_eq!(check().await, (true, "healthy: locked".to_owned()));
+    // The daemon answers on its socket, but nothing listens on the port of this config.
+    let mut closed = config.clone();
+    closed.port = free_port();
+    let error = cerberusd::healthcheck::check(&closed)
+        .await
+        .expect_err("closed port");
+    assert!(error.contains("nothing listens"), "{error}");
+    stop.send(()).expect("stop");
+    assert!(run.await.expect("join").expect("serve").is_some());
+
+    // Locked with no TLS leaf (a restored backup): the port is closed by design until the first unlock.
+    for name in names(&config.data_dir.join("tls")) {
+        if name != "ca-cert.pem" {
+            std::fs::remove_file(config.data_dir.join("tls").join(name)).unwrap();
+        }
+    }
+    let (stop, run, ready) = start(&config);
+    assert!(ready.await.expect("ready").addrs.is_empty());
+    assert_eq!(check().await, (true, "healthy: locked".to_owned()));
+    stop.send(()).expect("stop");
+    assert!(run.await.expect("join").expect("serve").is_some());
+}
+
+/// With the admin API off and no vault the daemon serves nothing, so it is not healthy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_healthcheck_fails_when_nobody_can_create_the_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, _) = config_for(dir.path(), false, "");
+    let (stop, run, ready) = start(&config);
+    drop(ready.await.expect("ready"));
+    let error = cerberusd::healthcheck::check(&config)
+        .await
+        .expect_err("nobody can create the vault");
+    assert!(error.contains("no setup is pending"), "{error}");
+    stop.send(()).expect("stop");
+    assert!(run.await.expect("join").expect("serve").is_none());
+}
+
 /// The real binary, the real cost test: `cerberusd serve` on an empty folder, a client makes the vault, and the log of
 /// the daemon has the pin and the code file path but none of the secrets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -747,7 +827,12 @@ fn temp_vault_names(data: &Path) -> Vec<String> {
     names(data)
         .into_iter()
         .filter(|name| name.starts_with("vault.cerberus.setup-"))
-        .filter(|name| !name.ends_with("-wal") && !name.ends_with("-shm"))
+        // SQLite side files. The rollback journal exists for a moment, before the new vault is in WAL mode.
+        .filter(|name| {
+            !["-wal", "-shm", "-journal"]
+                .iter()
+                .any(|end| name.ends_with(end))
+        })
         .collect()
 }
 

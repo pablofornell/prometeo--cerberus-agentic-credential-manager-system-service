@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use cerberus_crypto::memlock::{self, HardeningReport};
 use cerberusd::admin::{self, EnrollRequest, Source};
 use cerberusd::config::{self, Config};
-use cerberusd::{backup, daemon, setup, status, unlock, vaults};
+use cerberusd::{backup, daemon, healthcheck, setup, status, unlock, vaults};
 use clap::{Parser, Subcommand};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -61,6 +61,9 @@ enum Command {
         #[arg(long, value_name = "NAME")]
         vault: Option<String>,
     },
+    /// Check that the daemon works, for a container health check. No certificate or passphrase is needed. A daemon
+    /// that waits for its first client, or whose vault is locked, is healthy. Exit code 1 when it is not.
+    Healthcheck,
     /// Make a consistent backup of the vault. Safe while the daemon runs. Needs no passphrase. Without `--vault` it
     /// backs up every vault of the server (the default vault and each named vault).
     Backup {
@@ -212,6 +215,10 @@ async fn run(cli: Cli, report: HardeningReport) -> Result<(), String> {
         Command::Status { vault } => {
             let vault = vault_choice(vault.as_deref())?;
             status_command(&config, vault.as_deref()).await
+        }
+        Command::Healthcheck => {
+            println!("healthy: {}", healthcheck::check(&config).await?);
+            Ok(())
         }
         Command::Backup { vault, out, keep } => {
             let clock = cerberus_types::SystemClock;

@@ -1826,6 +1826,10 @@ and the "T14" tag tells them apart. T03 was adding entries at the same time, so 
   loss in the file section can leave a partial vault that makes the next `init` refuse (documented). Replaces the sentence "cerberusd
   never creates a vault" of DEC-T27-G-1 and amends ADR-0002 point 3. Tests: `crates/cerberusd/tests/init.rs`.
 
+- **DEC-SRV-4** — Server — `cerberusd healthcheck`, for a container health check. A deploy of an empty server failed because the
+  health check of the pipeline needed the CA file and a client certificate, which exist only after a person made the vault. The
+  command uses the setup listener (no vault) or the unlock socket (vault), so it needs no certificate. No vault and a locked vault
+  are healthy: both wait for a person, and a deploy must not roll back for that. `status` keeps its behaviour.
 - **DEC-SRV-3** — Server — The first client makes the vault; nobody types a passphrase on the server. Supersedes DEC-SRV-2
   (`cerberusd init`, `crates/cerberusd/src/init.rs` and `tests/init.rs` are removed). Reason: the daemon is the custodian
   and distributor of vaults to its clients, so a server must start on an empty data directory and wait for the first
