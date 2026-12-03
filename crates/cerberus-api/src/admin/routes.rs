@@ -534,8 +534,8 @@ async fn events(State(state): State<AppState>, req: Request) -> Result<Response,
                             return Some((Ok::<Event, Infallible>(event), st));
                         }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => return None,
+                    // Lost events, or the end: the desktop connects again and loads its lists.
+                    Err(_) => return None,
                 },
                 _ = st.shutdown.changed() => return None,
                 _ = st.changed.changed() => {}

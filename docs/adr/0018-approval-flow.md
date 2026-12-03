@@ -57,6 +57,8 @@ Terminal states do not change.
 - If one agent creates more than 3 requests in 60 s, the window groups them and shows a warning.
 - A `viewer` cannot approve (ADR-0009).
 
+- Since 2026-12-03 the timed options hold also under `ask_always` and for `prod` (ADR-0019, amendment).
+
 ### Agent side
 - Poll `GET /v1/requests/{id}`, or stream `GET /v1/requests/{id}/events` (SSE, ADR-0021 for codes).
 - SSE events: `event: status` with the request object as JSON. A comment line `: keep-alive` every 15 s.

@@ -48,10 +48,43 @@ export function applyVaultState(queryClient: QueryClient, state: VaultState): vo
   void queryClient.invalidateQueries({ queryKey: qk.vault.status() });
 }
 
+/** Lists that an agent can change. One reload per burst, so an import of many items does not reload for each one. */
+const AGENT_DATA: readonly (readonly string[])[] = [qk.agents(), qk.items.all(), ["workspaces"], ["audit", "query"]];
+export const ACTIVITY_REFRESH_MS = 250;
+
 export function EventBridge() {
   const queryClient = useQueryClient();
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const again = useRef(false);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    },
+    [],
+  );
+  const refreshAgentData = () => {
+    if (refreshTimer.current !== null) return;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      for (const queryKey of AGENT_DATA) {
+        // A reload that still runs is never cancelled: with busy agents and a slow server none would finish.
+        // It may have missed the newest change, so the next turn loads that list again.
+        if (queryClient.isFetching({ queryKey }) > 0) again.current = true;
+        else void queryClient.invalidateQueries({ queryKey });
+      }
+      if (again.current) {
+        again.current = false;
+        refreshAgentData();
+      }
+    }, ACTIVITY_REFRESH_MS);
+  };
 
-  useTauriEvent(events.vaultStateChanged, ({ state }) => applyVaultState(queryClient, state));
+  useTauriEvent(events.vaultStateChanged, ({ state }) => {
+    applyVaultState(queryClient, state);
+    // The backend also sends this after it lost events, so the lists may be old.
+    if (state === "unlocked") refreshAgentData();
+  });
   useTauriEvent(events.autolockTick, ({ seconds_left }) =>
     autolockStore.set({ seconds: seconds_left, at: Date.now() }),
   );
@@ -69,7 +102,7 @@ export function EventBridge() {
   });
   useTauriEvent(events.agentActivity, (activity) => {
     agentFeedStore.set((prev) => [activity, ...prev].slice(0, FEED_LIMIT));
-    void queryClient.invalidateQueries({ queryKey: qk.agents() });
+    refreshAgentData();
   });
   useTauriEvent(events.massReadAlert, (alert) =>
     alertsStore.set((prev) => ({ ...prev, massRead: [alert, ...prev.massRead] })),

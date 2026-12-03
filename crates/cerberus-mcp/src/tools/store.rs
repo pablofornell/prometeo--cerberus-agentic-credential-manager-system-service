@@ -4,6 +4,7 @@ use cerberus_api::{ApiError, convert};
 use cerberus_types::ErrorCode;
 use cerberus_types::wire::{
     CreateItemRequest, CreateSessionRequest, Environment, ItemKind, SecretPayload, SessionPayload,
+    WRITE_REFUSED_MESSAGE,
 };
 use rmcp::model::JsonObject;
 use serde::Deserialize;
@@ -26,6 +27,7 @@ struct Input {
     description: Option<String>,
     environment: Environment,
     role_label: Option<String>,
+    category: Option<String>,
     tags: Option<Vec<String>>,
     target: Option<String>,
     ttl_seconds: Option<u32>,
@@ -34,7 +36,7 @@ struct Input {
 
 /// The payload object of the kind: a string stands for the one text field of `api_key`
 /// (`key`), `session_token` (`token`) and `note` (`text`); an object holds the fields of the kind.
-fn payload_json(kind: ItemKind, value: Value) -> Option<Value> {
+pub(super) fn payload_json(kind: ItemKind, value: Value) -> Option<Value> {
     let mut fields = match value {
         Value::String(text) => {
             let name = match kind {
@@ -56,10 +58,14 @@ pub async fn run(call: &Call, arguments: JsonObject) -> Result<Output, ApiError>
     let input: Input = call.parse(arguments)?;
     let invalid = || call.refuse(ErrorCode::InvalidRequest);
     let payload = payload_json(input.kind, input.value).ok_or_else(invalid)?;
-    let created = if matches!(
-        input.kind,
-        ItemKind::SessionToken | ItemKind::BrowserSession
-    ) {
+    // The session endpoint has no tags and no category, so a session item with either goes
+    // through the item endpoint, which makes the same item with the same scope and permission.
+    let plain_session = input.tags.is_none() && input.category.is_none();
+    let created = if plain_session
+        && matches!(
+            input.kind,
+            ItemKind::SessionToken | ItemKind::BrowserSession
+        ) {
         let payload: SessionPayload = serde_json::from_value(payload).map_err(|_| invalid())?;
         let request = CreateSessionRequest {
             workspace: input.workspace,
@@ -82,7 +88,7 @@ pub async fn run(call: &Call, arguments: JsonObject) -> Result<Output, ApiError>
             description: input.description,
             environment: input.environment,
             role_label: input.role_label,
-            category: None,
+            category: input.category,
             tags: input.tags,
             target: input.target,
             ttl_seconds: input.ttl_seconds,
@@ -93,7 +99,10 @@ pub async fn run(call: &Call, arguments: JsonObject) -> Result<Output, ApiError>
         let item = convert::create_item_input(request).map_err(|error| call.fail(error))?;
         call.api.create_item(&call.ctx, item).await
     }
-    .map_err(|error| call.fail(error))?;
+    .map_err(|error| {
+        call.fail(error)
+            .with_forbidden_message(WRITE_REFUSED_MESSAGE)
+    })?;
     Ok(Output::plain(to_value(
         call,
         &convert::created_item(created),

@@ -279,7 +279,8 @@ pub struct ErrorDetails { pub retry_after_seconds: Option<u32>, pub fields: Opti
                           pub hints: Option<NoMatchHints>, pub request: Option<AccessRequestId> }
 pub struct FieldProblem { pub field: String, pub problem: String }
 pub struct NoMatchHints { pub app_known: bool, pub environments: Vec<Environment>,
-                          pub roles: Vec<String>, pub kinds: Vec<ItemKind> }
+                          pub roles: Vec<String>, pub kinds: Vec<ItemKind>,
+                          pub hint: Option<String> } // set when app_known is false: one fixed text (DEC-FIX7-3)
 ```
 (Field visibility `pub` and derives are omitted after the first structs for space; every DTO is `pub` with `pub` fields.)
 
@@ -812,6 +813,14 @@ pub trait AgentApi: Send + Sync {
     fn create_item(&self, ctx: &AgentContext, req: CreateItemRequest) -> impl Future<Output = Result<CreatedItem, CoreError>> + Send;
     fn create_session(&self, ctx: &AgentContext, req: CreateSessionRequest) -> impl Future<Output = Result<CreatedItem, CoreError>> + Send;
     fn delete_item(&self, ctx: &AgentContext, id: ItemId) -> impl Future<Output = Result<(), CoreError>> + Send;
+    /// Only items this agent created; policy `write` (or `create_session`) must allow the old and the new metadata.
+    fn update_item(&self, ctx: &AgentContext, id: ItemId, update: AgentItemUpdate) -> impl Future<Output = Result<CreatedItem, CoreError>> + Send;
+    /// Static (scope `status:read`).
+    fn describe_kinds(&self, ctx: &AgentContext) -> impl Future<Output = Result<KindsView, CoreError>> + Send;
+    /// Own grants in safe form, token scopes and workspace slugs (scope `status:read`; DEC-FIX7-3).
+    fn my_access(&self, ctx: &AgentContext) -> impl Future<Output = Result<AccessView, CoreError>> + Send;
+    /// Own active leases (scope `requests`).
+    fn list_leases(&self, ctx: &AgentContext) -> impl Future<Output = Result<Vec<LeaseView>, CoreError>> + Send;
     fn request_access(&self, ctx: &AgentContext, req: CreateAccessRequest) -> impl Future<Output = Result<AccessRequestView, CoreError>> + Send;
     fn get_access_request(&self, ctx: &AgentContext, id: AccessRequestId) -> impl Future<Output = Result<AccessRequestView, CoreError>> + Send;
     /// First item = current state; ends after a terminal state or at expiry.
@@ -1297,9 +1306,11 @@ External deps: `rmcp` (server, transport-streamable-http-server), `axum`, `serde
 use cerberus_core::VaultService;
 
 /// Tool names. Order matches docs/api/mcp-tools.md.
-pub const TOOL_NAMES: [&str; 8] = [
+pub const TOOL_NAMES: [&str; 14] = [
     "vault_status", "find_credentials", "get_credential", "request_access",
     "get_totp", "store_secret", "release_credential", "ssh_prepare",
+    "describe_kinds", "my_access", "list_credentials", "update_credential",
+    "delete_credential", "list_leases",
 ];
 pub const CATALOG_URI: &str = "cerberus://catalog";
 

@@ -510,6 +510,12 @@ fn map_handshake_error(error: &std::io::Error) -> ClientError {
         .and_then(|inner| inner.downcast_ref::<rustls::Error>());
     match rustls_error {
         Some(e) if is_pin_mismatch(e) => ClientError::PinMismatch,
+        Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)) => {
+            ClientError::Tls(format!(
+                "the server certificate was issued by a CA that is not in the saved CA file. {}",
+                crate::error::OLD_CA_HINT
+            ))
+        }
         Some(e) => ClientError::Tls(e.to_string()),
         None => ClientError::Tls(error.to_string()),
     }

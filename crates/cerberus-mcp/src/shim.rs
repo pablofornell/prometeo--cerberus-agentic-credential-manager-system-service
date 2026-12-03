@@ -397,7 +397,8 @@ fn http_error(id: &Value, status: u16, body: &[u8]) -> Vec<u8> {
 /// What the host sees when the call failed before an answer: no detail that is not already public.
 fn describe(error: &ClientError) -> String {
     match error {
-        ClientError::PinMismatch => "certificate pin mismatch".to_owned(),
+        // The text says that the saved CA may be old and what to do (item 4 of ISSUES.md).
+        ClientError::PinMismatch => error.to_string(),
         ClientError::Timeout => "timeout".to_owned(),
         ClientError::Connect(_) => "cannot connect to Cerberus".to_owned(),
         other => other.to_string(),

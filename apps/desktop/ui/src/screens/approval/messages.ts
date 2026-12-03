@@ -43,7 +43,7 @@ export const messages = defineMessages({
   "choice.minutes_15": "For 15 minutes",
   "choice.session": "For this session",
   "choice.deny": "Deny",
-  "keynote": "Keys A, F and S need a 0.6 s hold. D denies. Nothing is chosen for you. A session lasts at most 8 h.",
+  "keynote": "Keys A, F and S need a 0.6 s hold. D denies. Nothing is chosen for you. With a time, the agent can read this item again without asking until it ends. A session lasts at most 8 h and ends when the vault locks.",
   "viewer": "Viewers cannot approve. An owner or operator must decide.",
 
   "burst.title": "{n} requests from {agent}",

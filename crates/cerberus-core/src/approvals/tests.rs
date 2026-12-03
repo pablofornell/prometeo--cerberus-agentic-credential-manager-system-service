@@ -47,7 +47,11 @@ async fn prod_read_asks_and_approve_once_gives_one_read() {
         view.expires_at,
         kit.now() + jiff::SignedDuration::from_secs(120)
     );
-    assert!(matches!(events.try_recv(), Ok(CoreEvent::AccessRequestCreated(id)) if id == view.id));
+    let mut created = false;
+    while let Ok(event) = events.try_recv() {
+        created |= matches!(event, CoreEvent::AccessRequestCreated(id) if id == view.id);
+    }
+    assert!(created);
     let again = pending(&kit, &agent, item).await;
     assert_eq!(again.id, view.id, "dedupe");
 
@@ -240,8 +244,8 @@ async fn request_access_ahead_and_conflict_when_not_needed() {
         .unwrap();
     assert_eq!(
         lease.expires_at,
-        kit.now() + jiff::SignedDuration::from_secs(300),
-        "asked TTL is shorter"
+        kit.now() + jiff::SignedDuration::from_secs(900),
+        "the person chose 15 minutes"
     );
     let dev = kit.dev_item().await;
     let ahead = CreateAccess {

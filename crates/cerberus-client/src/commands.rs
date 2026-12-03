@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::time::Duration;
 
 use cerberus_client::run::{self, RunOptions};
-use cerberus_client::{Client, ClientError, TotpResult};
+use cerberus_client::{CatalogQuery, Client, ClientError, TotpResult};
 use cerberus_types::ItemId;
 use cerberus_types::wire::{
     ApiKeySecret, BrowserSessionSecret, CreateItemRequest, CreateSessionRequest, ItemKind,
@@ -401,6 +401,152 @@ fn parse_import(input: &str) -> Result<Vec<(usize, CreateItemRequest)>, ClientEr
     Ok(items)
 }
 
+/// Most clashes that are listed; the rest are counted.
+const MAX_CLASHES_SHOWN: usize = 20;
+
+/// Items of one catalog page.
+const CATALOG_PAGE: u32 = 500;
+
+/// A title as the server compares it: trimmed, lower case, runs of white space as one space. (The
+/// server also applies Unicode compatibility folding, so a title that differs only in a
+/// fullwidth or ligature letter is still found by the server when it stores the item.)
+fn title_key(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The items after the first `skip` whose title repeats an earlier one of the same workspace: the
+/// line, and the line of the first one. Titles of the skipped items are not looked at: an earlier
+/// import stored them, and the vault check sees them there.
+fn repeated_in_file(items: &[(usize, CreateItemRequest)], skip: usize) -> Vec<(usize, usize)> {
+    let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut repeats = Vec::new();
+    for (line, item) in items.iter().skip(skip) {
+        let key = (title_key(&item.workspace), title_key(&item.title));
+        match seen.get(&key) {
+            Some(first) => repeats.push((*line, *first)),
+            None => {
+                seen.insert(key, *line);
+            }
+        }
+    }
+    repeats
+}
+
+/// The titles of the items that this agent can see in `workspace`, by `title_key`, with the item ID.
+async fn vault_titles(
+    client: &Client,
+    workspace: &str,
+) -> Result<BTreeMap<String, uuid::Uuid>, ClientError> {
+    let mut titles = BTreeMap::new();
+    let mut cursor = None;
+    loop {
+        let page = client
+            .catalog(&CatalogQuery {
+                workspace: Some(workspace.to_owned()),
+                limit: Some(CATALOG_PAGE),
+                cursor: cursor.take(),
+                ..CatalogQuery::default()
+            })
+            .await?;
+        for item in page.items {
+            titles.entry(title_key(&item.title)).or_insert(item.id);
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(titles),
+        }
+    }
+}
+
+/// What the check of the titles found.
+struct Precheck {
+    /// One text per item that would be refused as a repeated title.
+    clashes: Vec<String>,
+    /// The reason the vault could not be asked, when it could not. Then only the file was checked.
+    vault_unreachable: Option<String>,
+}
+
+/// Looks for the titles that the server would refuse, before anything is stored: a title that
+/// repeats inside the file, and a title that an item of the same workspace in the vault already
+/// has (only the items this agent can see: the server counts those and no others).
+async fn precheck_titles(
+    client: &Client,
+    items: &[(usize, CreateItemRequest)],
+    skip: usize,
+) -> Precheck {
+    let mut clashes: Vec<(usize, String)> = repeated_in_file(items, skip)
+        .into_iter()
+        .map(|(line, first)| {
+            (
+                line,
+                format!("line {line}: the title repeats line {first} (same workspace)"),
+            )
+        })
+        .collect();
+    let mut workspaces: BTreeMap<String, &str> = BTreeMap::new();
+    for (_, item) in items.iter().skip(skip) {
+        workspaces
+            .entry(title_key(&item.workspace))
+            .or_insert(&item.workspace);
+    }
+    let mut vault: BTreeMap<String, BTreeMap<String, uuid::Uuid>> = BTreeMap::new();
+    let mut vault_unreachable = None;
+    for (key, name) in workspaces {
+        match vault_titles(client, name).await {
+            Ok(titles) => {
+                vault.insert(key, titles);
+            }
+            Err(error) => {
+                vault_unreachable = Some(match error.api() {
+                    Some(api) => api.code.to_string(),
+                    None => error.to_string(),
+                });
+                break;
+            }
+        }
+    }
+    for (line, item) in items.iter().skip(skip) {
+        let found = vault
+            .get(&title_key(&item.workspace))
+            .and_then(|titles| titles.get(&title_key(&item.title)));
+        if let Some(id) = found {
+            clashes.push((
+                *line,
+                format!("line {line}: the title is already in the vault (item {id})"),
+            ));
+        }
+    }
+    clashes.sort_by_key(|(line, _)| *line);
+    Precheck {
+        clashes: clashes.into_iter().map(|(_, text)| text).collect(),
+        vault_unreachable,
+    }
+}
+
+/// Prints the clashes (never a value; a title is metadata) and returns the error that stops the import.
+fn refuse_clashes(clashes: &[String]) -> ClientError {
+    for text in clashes.iter().take(MAX_CLASHES_SHOWN) {
+        let _ = writeln!(std::io::stderr(), "cerberus: {text}");
+    }
+    if clashes.len() > MAX_CLASHES_SHOWN {
+        let _ = writeln!(
+            std::io::stderr(),
+            "cerberus: and {} more",
+            clashes.len() - MAX_CLASHES_SHOWN
+        );
+    }
+    bad_input(&format!(
+        "{} items have a title that is already used, so nothing was stored. Change the titles, or remove \
+         those items; use --skip N for the first N items that an earlier import already stored",
+        clashes.len()
+    ))
+}
+
 pub async fn import(
     client: &Client,
     file: Option<&std::path::Path>,
@@ -414,9 +560,25 @@ pub async fn import(
     if skip >= items.len() {
         return Err(bad_input("--skip leaves no items"));
     }
+    let checked = precheck_titles(client, &items, skip).await;
+    if !checked.clashes.is_empty() {
+        return Err(refuse_clashes(&checked.clashes));
+    }
+    if let Some(reason) = &checked.vault_unreachable {
+        let _ = writeln!(
+            std::io::stderr(),
+            "cerberus: only the file was checked for repeated titles: the items in the vault could not be listed ({reason}). \
+             A title that is already in the vault can still stop the import"
+        );
+    }
     if dry_run {
+        let scope = if checked.vault_unreachable.is_some() {
+            "No title repeats inside the file."
+        } else {
+            "No title repeats inside the file or an item this agent can see in the vault."
+        };
         emit(&format!(
-            "{} items are valid. Nothing was stored.",
+            "{} items are valid. {scope} Nothing was stored.",
             items.len() - skip
         ));
         return Ok(());
@@ -477,4 +639,46 @@ pub async fn run(
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn item(line: usize, workspace: &str, title: &str) -> (usize, CreateItemRequest) {
+        let json = serde_json::json!({
+            "workspace": workspace,
+            "title": title,
+            "environment": "dev",
+            "payload": {"kind": "note", "text": "x"},
+        });
+        (line, serde_json::from_value(json).unwrap())
+    }
+
+    #[test]
+    fn a_title_key_ignores_case_and_spacing_like_the_server() {
+        assert_eq!(title_key("  Shop   ADMIN "), "shop admin");
+        assert_eq!(title_key("shop admin"), title_key("SHOP\tAdmin"));
+    }
+
+    #[test]
+    fn a_repeated_title_in_the_same_workspace_is_found_once_per_repeat() {
+        let items = vec![
+            item(1, "shop", "Admin"),
+            item(2, "shop", "Other"),
+            item(3, "Shop", "  admin "),
+            item(5, "blog", "Admin"),
+            item(6, "shop", "ADMIN"),
+        ];
+        assert_eq!(repeated_in_file(&items, 0), vec![(3, 1), (6, 1)]);
+    }
+
+    #[test]
+    fn the_skipped_items_are_not_looked_at() {
+        let items = vec![item(1, "shop", "Admin"), item(2, "shop", "Admin")];
+        assert!(repeated_in_file(&items, 1).is_empty());
+        assert_eq!(repeated_in_file(&items, 0), vec![(2, 1)]);
+    }
 }

@@ -176,8 +176,18 @@ async fn fix7_session_approval_does_not_serve_ask_always() {
     fx.service.put_grant(&fx.owner, tighter).await.unwrap();
     assert_eq!(secrets_in_five(&fx, &agent, id).await, 0);
 
-    // One approval under ask_always gives exactly one read.
+    // "Once" under ask_always gives exactly one read.
     let api = fx.service.agent_api();
+    let RevealOutcome::Pending(p) = api.reveal(&agent, id, ri()).await.unwrap() else {
+        panic!("pending")
+    };
+    fx.service
+        .approve_request(&fx.owner, p.access_request.id, ApprovalOption::Once)
+        .await
+        .unwrap();
+    assert_eq!(secrets_in_five(&fx, &agent, id).await, 1);
+
+    // A session approval that a person gives under ask_always holds (ADR-0019, 2026-12-03).
     let RevealOutcome::Pending(p) = api.reveal(&agent, id, ri()).await.unwrap() else {
         panic!("pending")
     };
@@ -185,7 +195,7 @@ async fn fix7_session_approval_does_not_serve_ask_always() {
         .approve_request(&fx.owner, p.access_request.id, ApprovalOption::Session)
         .await
         .unwrap();
-    assert_eq!(secrets_in_five(&fx, &agent, id).await, 1);
+    assert_eq!(secrets_in_five(&fx, &agent, id).await, 5);
 }
 
 /// Finding 1: moving the item to prod ends the approval leases and forces a new approval.

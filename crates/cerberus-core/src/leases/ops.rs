@@ -7,7 +7,7 @@ use cerberus_store::{LeaseRow, LeaseSource, SettingRow, StoreError};
 use cerberus_types::{AccessRequestId, AgentId, LeaseId, OperatorRole};
 use jiff::Timestamp;
 
-use super::{LeaseView, is_active};
+use super::{LeaseView, is_active, outlives_release};
 use crate::audit::{Actor, AuditEvent, EventType};
 use crate::context::{AgentContext, OperatorContext};
 use crate::error::CoreError;
@@ -107,7 +107,14 @@ impl PolicyEngine {
             return Err(CoreError::Corrupt);
         }
         if !is_active(&row, now) {
-            return Err(CoreError::Conflict);
+            return match change {
+                // The agent is done with a lease that is already over: nothing to change.
+                Change::Release => Ok(row),
+                Change::Revoke(_) => Err(CoreError::Conflict),
+            };
+        }
+        if matches!(change, Change::Release) && outlives_release(&row) {
+            return Ok(row);
         }
         match change {
             Change::Revoke(by) => {
@@ -199,10 +206,12 @@ impl PolicyEngine {
         Ok(count)
     }
 
-    /// `POST /v1/leases/{id}/release` (agent). A lease of another agent is `NotFound`.
+    /// `POST /v1/leases/{id}/release` (agent). A lease of another agent is `NotFound`. A lease that
+    /// is already over gives the same answer again. A timed approval is noted as released in the
+    /// audit log, and lives until the end a person chose ([`outlives_release`]).
     ///
     /// # Errors
-    /// `NotFound`, `Conflict` (not active), `Locked`, or a storage error. A bad MAC is `NotFound`.
+    /// `NotFound`, `Locked`, or a storage error. A bad MAC is `NotFound`.
     pub async fn release_lease(
         &self,
         ctx: &AgentContext,
@@ -219,9 +228,20 @@ impl PolicyEngine {
             other => other?,
         };
         let released_at = row.released_at.unwrap_or(now);
-        let event = by_agent(EventType::LeaseRelease, ctx)
+        let mut event = by_agent(EventType::LeaseRelease, ctx)
             .target("lease", id.to_string())
             .detail("item_id", row.item_id.to_string());
+        if row.released_at.is_none() {
+            let kept = is_active(&row, now);
+            event = event.detail(
+                "note",
+                if kept {
+                    "approval_kept"
+                } else {
+                    "already_over"
+                },
+            );
+        }
         self.service.audit(unlocked, event).await;
         self.service.emit(CoreEvent::LeaseChanged(id));
         Ok(ReleaseOutcome {

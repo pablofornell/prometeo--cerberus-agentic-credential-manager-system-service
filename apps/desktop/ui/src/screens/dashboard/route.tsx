@@ -436,7 +436,9 @@ export default function DashboardScreen() {
     );
   }
 
-  const empty = agents.isSuccess && items.isSuccess && agentList.length === 0 && itemList.length === 0;
+  // A revoked agent stays in the list for the audit trail, but it is not one that can act: it does not count as set up.
+  const liveAgents = agentList.filter((a) => a.status !== "revoked");
+  const empty = agents.isSuccess && items.isSuccess && liveAgents.length === 0 && itemList.length === 0;
   if (empty) {
     return (
       <section aria-label={t("screen.dashboard")} data-screen="dashboard" className="dash">

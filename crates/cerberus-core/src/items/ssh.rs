@@ -41,6 +41,11 @@ pub struct SshMeta {
     pub user: Option<String>,
 }
 
+/// The `custom` keys that the payload of an SSH key gives (`into_custom` without the machine name).
+pub(super) const fn derived_keys() -> [&'static str; 3] {
+    [KEY_HOST, KEY_PORT, KEY_USER]
+}
+
 impl SshMeta {
     /// The `custom` entries for these facts.
     #[must_use]

@@ -18,6 +18,12 @@ pub const ONCE_TTL: SignedDuration = SignedDuration::from_secs(300);
 /// TTL of "approve for 15 minutes" (ADR-0018).
 pub const MINUTES_15_TTL: SignedDuration = SignedDuration::from_secs(900);
 
+/// `max_uses` of a timed approval ("15 minutes" or "session") that a person gave while the mode was
+/// `ask_always` (also the `prod` default). It is a mark, not a real limit: agents and people see no
+/// use limit. Only this mark and a one-use approval serve `ask_always`, so a timed approval given
+/// under `ask_once` still does not serve a grant that was tightened later. The row MAC covers it.
+pub const TIMED_ASK_ALWAYS_USES: u32 = i32::MAX as u32;
+
 /// What the lease rows say about one read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LeaseCheck {
@@ -59,7 +65,10 @@ impl LeaseView {
             item_id: row.item_id,
             permission: row.permission,
             expires_at: row.expires_at,
-            uses_left: row.max_uses.map(|max| max.saturating_sub(row.uses)),
+            uses_left: row
+                .max_uses
+                .filter(|max| *max != TIMED_ASK_ALWAYS_USES)
+                .map(|max| max.saturating_sub(row.uses)),
         }
     }
 }
@@ -87,9 +96,10 @@ pub fn is_active(row: &LeaseRow, now: Timestamp) -> bool {
 /// - `auto`: any lease.
 /// - `ask_once`: only an approval lease, so a grant changed from `auto` to an ask mode takes
 ///   effect at once.
-/// - `ask_always` (also the `prod` default): only a one-use approval lease made by an approval of
-///   a request. So a session or 15-minute approval given under `ask_once` does not serve a grant
-///   that was tightened, or an item that moved to `prod`: each read needs its own approval.
+/// - `ask_always` (also the `prod` default): only an approval lease made for a request that asked
+///   under `ask_always`: one use, or the time a person chose ([`TIMED_ASK_ALWAYS_USES`]). So a
+///   session or 15-minute approval given under `ask_once` does not serve a grant that was
+///   tightened, or an item that moved to `prod`.
 /// - `deny`: none.
 fn source_fits(row: &LeaseRow, mode: GrantMode) -> bool {
     match mode {
@@ -98,10 +108,21 @@ fn source_fits(row: &LeaseRow, mode: GrantMode) -> bool {
         GrantMode::AskAlways => {
             row.source == LeaseSource::Approval
                 && row.request_id.is_some()
-                && row.max_uses == Some(1)
+                && matches!(row.max_uses, Some(1 | TIMED_ASK_ALWAYS_USES))
         }
         GrantMode::Deny => false,
     }
+}
+
+/// True when a person gave this lease for a time, not for one use. An agent that releases it does
+/// not end it: the time is the choice of the person (ADR-0019, amendment of 2026-12-03). SSH leases
+/// are not included: their release closes the agent socket.
+#[must_use]
+pub fn outlives_release(row: &LeaseRow) -> bool {
+    row.source == LeaseSource::Approval
+        && row.permission == Permission::Read
+        && row.request_id.is_some()
+        && matches!(row.max_uses, None | Some(TIMED_ASK_ALWAYS_USES))
 }
 
 /// True when `row` is active and may serve a read of `permission` in effective `mode`.
@@ -158,8 +179,9 @@ pub fn check(
 ///
 /// - Once: 300 s and one use. 15 minutes: 900 s. Session: `session_max`, and not past the next
 ///   hard lock.
-/// - `ask_always` always gives one use.
-/// - A TTL the agent asked for can only make it shorter.
+/// - Under `ask_always` a timed approval carries [`TIMED_ASK_ALWAYS_USES`].
+/// - A TTL the agent asked for can make only a one-use approval shorter. The time of a timed
+///   approval is the choice of the person.
 /// - Never past the item expiry (ADR-0019 point 4).
 #[must_use]
 pub fn ttl_for(
@@ -176,10 +198,11 @@ pub fn ttl_for(
         ApprovalOption::Minutes15 => (MINUTES_15_TTL, None),
         ApprovalOption::Session => (session_max, None),
     };
-    if mode == GrantMode::AskAlways {
-        max_uses = Some(1);
+    if mode == GrantMode::AskAlways && max_uses.is_none() {
+        max_uses = Some(TIMED_ASK_ALWAYS_USES);
     }
     let ttl = requested_ttl_seconds
+        .filter(|_| option == ApprovalOption::Once)
         .map(|s| SignedDuration::from_secs(i64::from(s)))
         .map_or(ttl, |asked| ttl.min(asked));
     let mut end = now.saturating_add(ttl).unwrap_or(now);

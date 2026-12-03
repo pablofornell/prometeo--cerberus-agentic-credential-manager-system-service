@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use super::VaultService;
 use super::events::CoreEvent;
 use super::state::Unlocked;
-use crate::audit::{Actor, AuditEvent, EventType};
+use crate::audit::{Actor, ActorKind, AuditEvent, EventType};
 use crate::context::{AgentContext, OperatorContext};
 use crate::error::CoreError;
 
@@ -157,18 +157,50 @@ impl VaultService {
         unlocked: &Unlocked,
         event: AuditEvent,
     ) -> Result<(), CoreError> {
-        let result = unlocked.audit.append(&event).await.map(|_| ());
+        let result = unlocked.audit.append_timed(&event).await;
         self.report_audit_break(unlocked);
-        result
+        let (_, at) = result?;
+        self.report_agent_activity(&event, at);
+        Ok(())
     }
 
     /// Appends one event to the chain. A failure is logged and the action goes on: only a secret
     /// read must fail with its audit write (ADR-0025).
     pub(crate) async fn audit(&self, unlocked: &Unlocked, event: AuditEvent) {
-        if let Err(error) = unlocked.audit.append(&event).await {
-            tracing::warn!(%error, event = %event.event_type, "audit write failed");
-        }
+        let result = unlocked.audit.append_timed(&event).await;
         self.report_audit_break(unlocked);
+        // Without its entry the event still tells the UI: the action itself happened.
+        let at = match result {
+            Ok((_, at)) => at,
+            Err(error) => {
+                tracing::warn!(%error, event = %event.event_type, "audit write failed");
+                self.inner.clock.now()
+            }
+        };
+        self.report_agent_activity(&event, at);
+    }
+
+    /// Tells the UI that an agent did something, so its screens show the change at once. IDs and
+    /// the event type only.
+    fn report_agent_activity(&self, event: &AuditEvent, at: Timestamp) {
+        if event.actor.kind != ActorKind::Agent {
+            return;
+        }
+        let agent_id = event.actor.id.as_deref().and_then(|id| id.parse().ok());
+        let (Some(agent_id), Ok(event_type)) = (agent_id, event.event_type.parse::<EventType>())
+        else {
+            return;
+        };
+        self.emit(CoreEvent::AgentActivity {
+            agent_id,
+            event_type: event_type.as_str(),
+            item_id: event
+                .target
+                .as_ref()
+                .filter(|target| target.kind == "item")
+                .and_then(|target| target.id.parse().ok()),
+            at,
+        });
     }
 
     /// Raises the integrity alert when the writer found a changed audit head or a cut log and

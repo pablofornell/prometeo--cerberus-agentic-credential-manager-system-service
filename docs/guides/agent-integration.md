@@ -138,9 +138,19 @@ The MCP server offers these tools. The schemas are in [the MCP tool reference](.
 | `get_credential` | Like resolve with `best`, or reveal one item by ID |
 | `request_access` | Ask a person. Waits for the decision, or returns `pending` |
 | `get_totp` | Current TOTP code |
-| `store_secret` | Store an item |
+| `store_secret` | Store an item. Pick the kind with `describe_kinds`; one item per credential, title "App - what" |
 | `release_credential` | Give back a lease |
 | `ssh_prepare` | Get an SSH agent socket path (see [SSH](#ssh-agent-socket)) |
+| `describe_kinds` | Which kind is for what, with the payload fields of each kind. Static |
+| `my_access` | Your own grants (safe form), token scopes and the workspaces you may know |
+| `list_credentials` | Filtered, paged catalog (workspace, environment, kind, category, tag, text) |
+| `update_credential` | Change an item this agent created (metadata, or the secret of the same kind) |
+| `delete_credential` | Delete an item this agent created |
+| `list_leases` | Your own active leases |
+
+A refused create says that no grant lets the agent write there, or that the workspace does not exist; the text is the
+same in both cases. Call `my_access` or ask the owner for a grant. Workspace slugs are accepted in any case.
+A `web_login` whose address is a database, SSH or similar address is refused with the kind to use.
 
 Resource: `cerberus://catalog` lists item metadata. It holds no secret values.
 
@@ -177,11 +187,12 @@ variable works for the MCP shim.
 | Command | What it does |
 |---|---|
 | `cerberus status` | Vault state, and the identity of this token |
-| `cerberus find --app <app> [--env] [--role] [--kind] [--hint] [--purpose] [--json]` | Find items. Metadata only |
+| `cerberus find --app <app> [--env] [--role] [--kind] [--hint] [--purpose] [--json]` | Find items. Metadata only. `--app` is always needed and is not positional: `cerberus find --app shop --env staging --role admin` (`cerberus find shop` fails) |
 | `cerberus get (--id <id> \| --app <app> ...) [--purpose] [--show-secret] [--field <name>] [--wait <s>]` | Get a secret. Values show as `[REDACTED]` unless you pass `--show-secret` |
 | `cerberus store --workspace <slug> --title <t> [--env] [--kind] [--json] [--session] ...` | Store an item. The value comes from standard input, never from an argument |
 | `cerberus totp <id> [--purpose] [--show-secret] [--wait <s>]` | Current TOTP code. Hidden unless `--show-secret` |
 | `cerberus delete <id>` | Delete an item this agent created |
+| `cerberus import [file] [--dry-run] [--skip N]` | Store many items from JSON lines. The titles are checked first, in the file and against the items this agent can see (see [MCP client configuration](mcp-client-config.md#store-secrets-that-are-in-files)) |
 | `cerberus run (--id <id> \| --app <app> ...) [--var NAME=field] [--purpose] [--no-mask] [--pass-token] [--wait <s>] -- <command>` | Run a command with secrets in its environment |
 | `cerberus completions <shell>` | Print a shell completion script |
 

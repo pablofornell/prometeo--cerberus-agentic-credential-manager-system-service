@@ -331,6 +331,132 @@ async fn import_stores_every_line_and_never_shows_a_value() {
     real.stop().await;
 }
 
+fn note_line(workspace: &str, title: &str, secret: &str) -> String {
+    format!(
+        r#"{{"workspace":"{workspace}","title":"{title}","environment":"dev","payload":{{"kind":"note","text":"{secret}"}}}}"#
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn import_finds_repeated_titles_before_it_stores_anything() {
+    let real = Real::start().await;
+    let value = "canary-clash-value-6208";
+    let file = real.dir.path().join("clash.jsonl");
+    let path = file.to_str().unwrap();
+    // Line 3 repeats line 1 (case and spaces do not matter); line 4 is "Shop admin", which the vault has.
+    let lines = [
+        note_line("shop", "Fresh note", value),
+        note_line("shop", "Other note", value),
+        note_line("Shop", "  fresh   NOTE ", value),
+        note_line("shop", "SHOP admin", value),
+    ];
+    std::fs::write(&file, lines.join("\n")).unwrap();
+
+    let dry = cli(&real, &["import", path, "--dry-run"], None).await;
+    let stderr = text(&dry.stderr);
+    assert_ne!(dry.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("line 3: the title repeats line 1"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("line 4: the title is already in the vault"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(value) && !text(&dry.stdout).contains(value));
+
+    // The real import stops with the same answer, and the first item was not stored.
+    let out = cli(&real, &["import", path], None).await;
+    assert_ne!(out.status.code(), Some(0));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("nothing was stored"), "{stderr}");
+    assert!(!stderr.contains(value) && !text(&out.stdout).contains(value));
+    let found = cli(&real, &["find", "--app", "shop", "--json"], None).await;
+    assert!(!text(&found.stdout).contains("Fresh note"));
+
+    // Without the two clashing lines, both the check and the import pass.
+    std::fs::write(&file, lines[..2].join("\n")).unwrap();
+    let dry = cli(&real, &["import", path, "--dry-run"], None).await;
+    assert_eq!(dry.status.code(), Some(0), "{}", text(&dry.stderr));
+    assert!(text(&dry.stdout).contains("vault"), "{}", text(&dry.stdout));
+    let out = cli(&real, &["import", path], None).await;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // A second run now clashes with the stored items.
+    let again = cli(&real, &["import", path], None).await;
+    assert_ne!(again.status.code(), Some(0));
+    assert!(text(&again.stderr).contains("already in the vault"));
+    real.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn import_dry_run_says_when_only_the_file_could_be_checked() {
+    let real = Real::start().await;
+    // A closed port: the vault cannot be listed, so only the file is checked.
+    let nowhere = |input: String| {
+        let mut cmd = command(&real);
+        cmd.env("CERBERUS_URL", "https://127.0.0.1:1")
+            .args(["import", "--dry-run"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        tokio::task::spawn_blocking(move || {
+            let mut child = cmd.spawn().unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(input.as_bytes()).unwrap();
+            drop(stdin);
+            child.wait_with_output().unwrap()
+        })
+    };
+    let repeated = format!(
+        "{}\n{}\n",
+        note_line("shop", "Same", "x"),
+        note_line("shop", "same", "x")
+    );
+    let out = nowhere(repeated).await.unwrap();
+    // The repeat inside the file is found even without the server.
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        text(&out.stderr).contains("line 2: the title repeats line 1"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let out = nowhere(note_line("shop", "Alone", "x")).await.unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("only the file was checked"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stdout).contains("1 items are valid. No title repeats inside the file."),
+        "{}",
+        text(&out.stdout)
+    );
+    real.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_without_app_shows_an_example() {
+    let real = Real::start().await;
+    for args in [&["find"][..], &["find", "shop"][..]] {
+        let out = cli(&real, args, None).await;
+        let stderr = text(&out.stderr);
+        assert_ne!(out.status.code(), Some(0));
+        assert!(
+            stderr.contains("cerberus find --app shop --env staging --role admin"),
+            "{stderr}"
+        );
+    }
+    let help = cli(&real, &["find", "--help"], None).await;
+    let stdout = text(&help.stdout);
+    assert!(
+        stdout.contains("Examples:") && stdout.contains("--app shop"),
+        "{stdout}"
+    );
+    real.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn errors_print_code_and_request_id_and_use_exit_codes() {
     let real = Real::start().await;

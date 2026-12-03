@@ -11,14 +11,20 @@ use serde_json::Value;
 
 use crate::call::{Call, Output};
 
+mod delete_credential;
+mod describe_kinds;
 mod find;
 mod get;
+mod list_credentials;
+mod list_leases;
+mod my_access;
 mod release;
 mod request;
 mod ssh;
 mod status;
 mod store;
 mod totp;
+mod update_credential;
 
 /// Seconds a waiting tool waits when the caller gives no `wait_seconds` (ADR-0018).
 const DEFAULT_WAIT_SECONDS: u32 = 60;
@@ -39,6 +45,12 @@ pub fn arguments_parse(name: &str, arguments: JsonObject) -> Option<bool> {
         "store_secret" => store::arguments_parse(arguments),
         "release_credential" => release::arguments_parse(arguments),
         "ssh_prepare" => ssh::arguments_parse(arguments),
+        "describe_kinds" => describe_kinds::arguments_parse(arguments),
+        "my_access" => my_access::arguments_parse(arguments),
+        "list_credentials" => list_credentials::arguments_parse(arguments),
+        "update_credential" => update_credential::arguments_parse(arguments),
+        "delete_credential" => delete_credential::arguments_parse(arguments),
+        "list_leases" => list_leases::arguments_parse(arguments),
         _ => return None,
     })
 }
@@ -58,6 +70,12 @@ pub async fn run(
         "store_secret" => store::run(call, arguments).await,
         "release_credential" => release::run(call, arguments).await,
         "ssh_prepare" => ssh::run(call, arguments).await,
+        "describe_kinds" => describe_kinds::run(call, arguments).await,
+        "my_access" => my_access::run(call, arguments).await,
+        "list_credentials" => list_credentials::run(call, arguments).await,
+        "update_credential" => update_credential::run(call, arguments).await,
+        "delete_credential" => delete_credential::run(call, arguments).await,
+        "list_leases" => list_leases::run(call, arguments).await,
         _ => return None,
     })
 }

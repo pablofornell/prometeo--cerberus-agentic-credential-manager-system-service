@@ -13,6 +13,7 @@ use super::export::export_lines;
 use super::verify::{ChainReport, verify_chain};
 use super::{Actor, ActorKind, AuditEvent, EventType, Target};
 use crate::CoreError;
+use crate::policy::engine::whole_ms;
 
 const PAGE: u32 = 500;
 
@@ -69,10 +70,22 @@ impl AuditWriter {
     /// # Errors
     /// A storage or crypto error.
     pub async fn append(&self, event: &AuditEvent) -> Result<u64, CoreError> {
+        self.append_timed(event).await.map(|(seq, _)| seq)
+    }
+
+    /// As [`Self::append`], with the time that the entry holds (whole milliseconds).
+    ///
+    /// # Errors
+    /// A storage or crypto error.
+    pub(crate) async fn append_timed(
+        &self,
+        event: &AuditEvent,
+    ) -> Result<(u64, Timestamp), CoreError> {
         let _gate = self.gate.lock().await;
-        let at = self.clock.now();
+        let at = whole_ms(self.clock.now());
         let seqs = self.write_batch(&[(at, event.clone())]).await?;
-        seqs.last().copied().ok_or(CoreError::Corrupt)
+        let seq = seqs.last().copied().ok_or(CoreError::Corrupt)?;
+        Ok((seq, at))
     }
 
     /// Moves the events written while locked into the chain, oldest first, each marked

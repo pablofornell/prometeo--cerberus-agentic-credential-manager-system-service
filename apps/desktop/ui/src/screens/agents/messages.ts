@@ -3,6 +3,10 @@ import { defineMessages } from "../../i18n";
 export const messages = defineMessages({
   "list.title": "{count} agents",
   "list.title.one": "1 agent",
+  "revoked.title": "Revoked ({count})",
+  "revoked.label": "Revoked agents",
+  "empty.allRevoked.title": "No active agents",
+  "empty.allRevoked.body": "Every agent is revoked. Make a new agent so something can connect. The revoked ones stay on the left for the record.",
   "list.label": "Agents",
   "list.loading": "Loading agents",
   "new": "New agent",

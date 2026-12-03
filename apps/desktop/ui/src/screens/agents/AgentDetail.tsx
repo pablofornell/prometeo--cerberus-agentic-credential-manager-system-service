@@ -103,10 +103,12 @@ interface DetailProps {
   /** Remote mode: the agent is shown, but its changes, keys, certificates and snippets are local only. */
   localOnly?: boolean;
   onReveal: (reveal: TokenReveal) => void;
+  /** The agent was revoked: it leaves the active list, so the screen picks another one. */
+  onRevoked?: () => void;
 }
 
 /** One agent: header, keys, snippets and a plain-words summary of its grants. */
-export function AgentDetail({ agent, canEdit, localOnly = false, onReveal }: DetailProps) {
+export function AgentDetail({ agent, canEdit, localOnly = false, onReveal, onRevoked }: DetailProps) {
   const s = useAgentsT();
   const run = useRunner();
   const toast = useToast();
@@ -231,7 +233,7 @@ export function AgentDetail({ agent, canEdit, localOnly = false, onReveal }: Det
         confirmLabel={s("revoke.submit")}
         onConfirm={() => {
           setRevokingAgent(false);
-          void run(() => ipc.agentSetStatus(agent.id, "revoked"), { done: s("revoke.done", { name: agent.name }), failed: s("action.failed"), refresh: [qk.agents(), qk.leases.all()] });
+          void run(() => ipc.agentSetStatus(agent.id, "revoked"), { done: s("revoke.done", { name: agent.name }), failed: s("action.failed"), refresh: [qk.agents(), qk.leases.all()] }).then((ok) => ok && onRevoked?.());
         }}
       />
     </div>

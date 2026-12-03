@@ -4,7 +4,7 @@ import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { mockError } from "../../ipc/mock/core";
 import { renderApp } from "../../test/renderApp";
-import { FAKE_TOKEN, LOCAL_CA_PIN, MOCK_PROFILE } from "../../ipc/mock/fixtures";
+import { FAKE_TOKEN, LOCAL_CA_PIN, MOCK_PROFILE, fixtureAgents } from "../../ipc/mock/fixtures";
 import { recordedHandlers } from "./testkit";
 
 const dialogs = vi.hoisted(() => ({ pickDirectory: vi.fn<() => Promise<string | null>>() }));
@@ -15,7 +15,7 @@ describe("Agents screen", () => {
     const { handlers } = recordedHandlers();
     const { container } = renderApp({ path: "/agents", handlers });
     expect(await screen.findByRole("heading", { level: 2, name: "QA runner" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "5 agents" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "4 agents" })).toBeInTheDocument();
     const keys = screen.getByRole("table", { name: "Keys" });
     expect(within(keys).getByText("cvt_…a3f9")).toBeInTheDocument();
     expect(await screen.findByRole("tab", { name: "Claude Code MCP" })).toBeInTheDocument();
@@ -128,6 +128,103 @@ describe("Agents screen", () => {
     await screen.findByText(FAKE_TOKEN);
     await act(async () => view.mock.setState("sealed"));
     await waitFor(() => expect(document.body.textContent).not.toContain(FAKE_TOKEN));
+  });
+});
+
+describe("Agents screen: revoked agents", () => {
+  const activeList = () => screen.getByRole("list", { name: "Agents" });
+  const toggle = (count: number) => screen.getByRole("button", { name: `Revoked (${count})` });
+
+  it("keeps a revoked agent out of the list and the count, in a collapsed section that opens from the keyboard", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    await screen.findByRole("heading", { level: 2, name: "QA runner" });
+    expect(screen.getByRole("heading", { name: "4 agents" })).toBeInTheDocument();
+    expect(within(activeList()).getAllByRole("listitem").map((li) => li.querySelector(".title")?.textContent)).toEqual(["QA runner", "Release bot", "Docs writer", "Price crawler"]);
+    // A suspended agent is not revoked: it stays in the list.
+    expect(within(activeList()).getByText("Suspended")).toBeInTheDocument();
+
+    expect(toggle(1)).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Revoked agents" })).toBeNull();
+    toggle(1).focus();
+    await user.keyboard("{Enter}");
+    expect(toggle(1)).toHaveAttribute("aria-expanded", "true");
+    const revoked = screen.getByRole("list", { name: "Revoked agents" });
+    expect(within(revoked).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(within(revoked).getByRole("button", { name: /Old CI agent/ }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Old CI agent" })).toBeInTheDocument();
+    expect(screen.getByText(/Revoked\. All its keys stopped/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suspend" })).toBeNull();
+    expect(within(revoked).getByRole("button", { name: /Old CI agent/ })).toHaveAttribute("aria-current", "true");
+    await user.keyboard("{Tab}");
+    await user.click(toggle(1));
+    expect(screen.queryByRole("list", { name: "Revoked agents" })).toBeNull();
+  });
+
+  it("hides the section when no agent is revoked", async () => {
+    const live = fixtureAgents().filter((a) => a.status !== "revoked");
+    const { handlers } = recordedHandlers({ agent_list: () => live });
+    renderApp({ path: "/agents", handlers });
+    await screen.findByRole("heading", { level: 2, name: "QA runner" });
+    expect(screen.queryByRole("button", { name: /^Revoked \(/ })).toBeNull();
+  });
+
+  it("selects an agent that can act by default, even when a revoked one comes first", async () => {
+    const [first, ...rest] = fixtureAgents();
+    const old = fixtureAgents().find((a) => a.status === "revoked");
+    if (!first || !old) throw new Error("fixture changed");
+    const { handlers } = recordedHandlers({ agent_list: () => [old, first, ...rest.filter((a) => a.id !== old.id)] });
+    renderApp({ path: "/agents", handlers });
+    expect(await screen.findByRole("heading", { level: 2, name: "QA runner" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Old CI agent" })).toBeNull();
+  });
+
+  it("opens a revoked agent that a link names, with the section open", async () => {
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents?agent=agent-old", handlers });
+    expect(await screen.findByRole("heading", { level: 2, name: "Old CI agent" })).toBeInTheDocument();
+    expect(toggle(1)).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("moves a revoked agent to the section at once and selects the next active one", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    await user.click(await screen.findByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke QA runner?" });
+    await user.click(within(dialog).getByRole("button", { name: "Revoke agent" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Release bot" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "3 agents" })).toBeInTheDocument();
+    expect(within(activeList()).queryByText("QA runner")).toBeNull();
+    expect(toggle(2)).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle(2));
+    expect(within(screen.getByRole("list", { name: "Revoked agents" })).getByText("QA runner")).toBeInTheDocument();
+  });
+
+  it("selects the previous agent when the last one in the list is revoked", async () => {
+    const user = userEvent.setup();
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    await user.click(await screen.findByRole("button", { name: /Price crawler/ }));
+    await user.click(await screen.findByRole("button", { name: "Revoke" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Revoke Price crawler?" })).getByRole("button", { name: "Revoke agent" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Docs writer" })).toBeInTheDocument();
+  });
+
+  it("explains it when every agent is revoked, and still offers a new agent and the revoked section", async () => {
+    const user = userEvent.setup();
+    const all = fixtureAgents().map((a) => ({ ...a, status: "revoked" as const }));
+    const { handlers } = recordedHandlers({ agent_list: () => all });
+    const { container } = renderApp({ path: "/agents", handlers });
+    expect(await screen.findByRole("heading", { level: 2, name: "No active agents" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "0 agents" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "New agent" })).toHaveLength(2);
+    expect(screen.queryByRole("list", { name: "Agents" })).toBeNull();
+    expect(toggle(5)).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle(5));
+    expect(within(screen.getByRole("list", { name: "Revoked agents" })).getAllByRole("listitem")).toHaveLength(5);
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
 

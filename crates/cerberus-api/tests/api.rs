@@ -747,7 +747,7 @@ async fn sessions_create_delete_and_release() {
     let again = client
         .post(&format!("/v1/leases/{lease}/release"), &fx.token, "{}")
         .await;
-    assert_error_shape(&again, 409, "conflict");
+    assert_eq!(again.status, release.status, "a second release is ok");
     fx.stop().await;
 }
 
@@ -952,5 +952,330 @@ async fn refused_tokens_are_audited_once_per_ip_per_minute() {
     assert_eq!(event.details["source_ip"], "127.0.0.1");
     let text = serde_json::to_string(event).expect("json");
     assert!(!text.contains(&wrong), "no token in the audit body");
+    fx.stop().await;
+}
+
+// ------------------------------------------------------------------ structured storage and QoL
+
+const WRITE_REFUSED: &str = "No grant lets this agent write in that workspace and environment, or the workspace does not exist. Call my_access to see where this agent may write, or ask the owner for a grant.";
+
+/// Gives the test agent the `write` permission on everything, in `auto` mode.
+async fn grant_write(fx: &Fixture) {
+    use cerberus_core::policy::{Conditions, GrantInput, Selector};
+    fx.core
+        .put_grant(
+            &op_ctx(&fx.owner),
+            GrantInput {
+                id: None,
+                agent_id: fx.agent,
+                selector: Selector::default(),
+                permissions: [cerberus_types::Permission::Write].into_iter().collect(),
+                mode: cerberus_types::GrantMode::Auto,
+                conditions: Conditions::default(),
+                allow_prod_auto: false,
+            },
+        )
+        .await
+        .expect("write grant");
+}
+
+async fn send_json(
+    fx: &Fixture,
+    method: &str,
+    path: &str,
+    body: &serde_json::Value,
+) -> common::Resp {
+    fx.client()
+        .send(
+            method,
+            path,
+            Some(&fx.token),
+            &[("content-type", "application/json")],
+            Some(&body.to_string()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_refused_create_says_the_same_for_no_grant_and_for_an_unknown_workspace() {
+    let fx = Fixture::new().await;
+    // A second workspace that no grant of the agent covers.
+    fx.core
+        .put_workspace(
+            &op_ctx(&fx.owner),
+            None,
+            cerberus_core::admin::WorkspaceInput {
+                slug: "secret-ws".to_owned(),
+                name: "Secret".to_owned(),
+                description: String::new(),
+                aliases: vec![],
+            },
+        )
+        .await
+        .expect("workspace");
+    let body = |workspace: &str| {
+        json!({
+            "workspace": workspace, "title": "New key", "environment": "staging",
+            "payload": {"kind": "api_key", "key": "canary-key-1"}
+        })
+    };
+    // No `write` in the grant of a known workspace, a workspace the agent has no grant for, and
+    // a workspace that does not exist: one answer.
+    let mut answers = Vec::new();
+    for workspace in ["shop-frontend", "SECRET-WS", "no-such-workspace"] {
+        let resp = send_json(&fx, "POST", "/v1/credentials", &body(workspace)).await;
+        assert_error_shape(&resp, 403, "forbidden");
+        let error = resp.json()["error"].clone();
+        assert_eq!(error["message"], WRITE_REFUSED, "{workspace}");
+        assert!(error.get("details").is_none());
+        answers.push(error["message"].clone());
+    }
+    assert!(answers.windows(2).all(|pair| pair[0] == pair[1]));
+    // The scope failure stays its own code and message.
+    let narrow = fx
+        .core
+        .create_agent_key(
+            &op_ctx(&fx.owner),
+            fx.agent,
+            cerberus_core::agents::AgentKeyInput {
+                scopes: vec![cerberus_types::Scope::StatusRead],
+                lifetime_days: Some(30),
+                ip_allowlist: vec![],
+                require_mtls: false,
+            },
+        )
+        .await
+        .expect("key");
+    let resp = fx
+        .client()
+        .send(
+            "POST",
+            "/v1/credentials",
+            Some(narrow.token.expose_secret()),
+            &[("content-type", "application/json")],
+            Some(&body("shop-frontend").to_string()),
+        )
+        .await;
+    assert_error_shape(&resp, 403, "insufficient_scope");
+    assert_ne!(resp.json()["error"]["message"], WRITE_REFUSED);
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn no_match_gives_one_hint_for_an_unknown_and_for_an_uncovered_workspace() {
+    let fx = Fixture::new().await;
+    fx.core
+        .put_workspace(
+            &op_ctx(&fx.owner),
+            None,
+            cerberus_core::admin::WorkspaceInput {
+                slug: "secret-ws".to_owned(),
+                name: "Secret".to_owned(),
+                description: String::new(),
+                aliases: vec![],
+            },
+        )
+        .await
+        .expect("workspace");
+    let ask = |app: &str| json!({"app": app, "purpose": PURPOSE, "mode": "candidates"});
+    let mut hints = Vec::new();
+    for app in ["secret-ws", "Secret-WS", "no-such-workspace"] {
+        let resp = send_json(&fx, "POST", "/v1/credentials/resolve", &ask(app)).await;
+        assert_error_shape(&resp, 404, "no_match");
+        let found = resp.json()["error"]["details"]["hints"].clone();
+        assert_eq!(found["app_known"], false);
+        hints.push(found["hint"].clone());
+    }
+    assert!(
+        hints[0]
+            .as_str()
+            .is_some_and(|text| text.contains("my_access"))
+    );
+    assert!(hints.windows(2).all(|pair| pair[0] == pair[1]));
+    // A known app that only misses the environment has no hint.
+    let resp = send_json(
+        &fx,
+        "POST",
+        "/v1/credentials/resolve",
+        &json!({"app": "Shop-Frontend", "environment": "prod", "purpose": PURPOSE, "mode": "candidates"}),
+    )
+    .await;
+    assert_error_shape(&resp, 404, "no_match");
+    assert_eq!(resp.json()["error"]["details"]["hints"]["app_known"], true);
+    assert!(
+        resp.json()["error"]["details"]["hints"]
+            .get("hint")
+            .is_none()
+    );
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn kinds_access_and_leases_routes_answer_the_agent_about_itself() {
+    let fx = Fixture::new().await;
+    let client = fx.client();
+    let kinds = client.get("/v1/kinds", &fx.token).await;
+    assert_eq!(kinds.status, 200);
+    assert_eq!(kinds.json()["kinds"].as_array().map(Vec::len), Some(11));
+    assert!(kinds.json()["rules"][0].is_string());
+    let access = client.get("/v1/access", &fx.token).await;
+    assert_eq!(
+        access.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&access.body)
+    );
+    let body = access.json();
+    assert_eq!(body["agent_id"], fx.agent.to_string());
+    assert_eq!(body["workspaces"], json!(["shop-frontend"]));
+    assert_eq!(body["grants"][0]["workspaces"], json!(["shop-frontend"]));
+    assert_eq!(body["grants"][0]["mode"], "auto");
+    assert!(
+        body["scopes"]
+            .as_array()
+            .is_some_and(|s| s.contains(&json!("status:read")))
+    );
+    // No lease yet, then the lease of a read.
+    let none = client.get("/v1/leases", &fx.token).await;
+    assert_eq!(none.json()["leases"], json!([]));
+    let reveal = client
+        .post(
+            &format!("/v1/credentials/{}/reveal", fx.item),
+            &fx.token,
+            &purpose_body(),
+        )
+        .await;
+    assert_eq!(reveal.status, 200);
+    let leases = client.get("/v1/leases", &fx.token).await;
+    assert_eq!(leases.status, 200);
+    assert_eq!(
+        leases.json()["leases"][0]["id"],
+        reveal.json()["lease"]["id"]
+    );
+    assert_eq!(leases.json()["leases"][0]["item_id"], fx.item.to_string());
+    assert!(!String::from_utf8_lossy(&leases.body).contains(PASSWORD));
+    // Each call is audited, and the audit never holds a secret.
+    assert!(audit_types(&fx, "api.catalog").await >= 3);
+    fx.lock().await;
+    for path in ["/v1/kinds", "/v1/access", "/v1/leases"] {
+        let locked = client.get(path, &fx.token).await;
+        assert_error_shape(&locked, 423, "vault_locked");
+    }
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn patch_changes_an_item_the_agent_created_and_refuses_the_rest() {
+    let fx = Fixture::new().await;
+    grant_write(&fx).await;
+    let created = send_json(
+        &fx,
+        "POST",
+        "/v1/credentials",
+        &json!({
+            "workspace": "Shop-Frontend", "title": "Shop - ops note", "environment": "dev",
+            "category": "Ops", "payload": {"kind": "note", "text": "canary-note-1"}
+        }),
+    )
+    .await;
+    assert_eq!(
+        created.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&created.body)
+    );
+    assert_eq!(created.json()["item"]["category"], "Ops");
+    assert_eq!(created.json()["item"]["workspace"], "shop-frontend");
+    let id = created.json()["item"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let path = format!("/v1/credentials/{id}");
+    let patched = send_json(
+        &fx,
+        "PATCH",
+        &path,
+        &json!({"title": "Shop - ops note 2", "tags": ["shop", "ops"],
+                "payload": {"kind": "note", "text": "canary-note-2"}}),
+    )
+    .await;
+    assert_eq!(
+        patched.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&patched.body)
+    );
+    assert_eq!(patched.json()["item"]["title"], "Shop - ops note 2");
+    assert_eq!(patched.json()["item"]["tags"], json!(["shop", "ops"]));
+    assert!(!String::from_utf8_lossy(&patched.body).contains("canary-note"));
+    let reveal = fx
+        .client()
+        .post(&format!("{path}/reveal"), &fx.token, &purpose_body())
+        .await;
+    assert_eq!(reveal.json()["secret"]["text"], "canary-note-2");
+    // The item of a person: visible, so forbidden with the update message; the message does not
+    // depend on the cause.
+    let foreign = send_json(
+        &fx,
+        "PATCH",
+        &format!("/v1/credentials/{}", fx.item),
+        &json!({"title": "Taken"}),
+    )
+    .await;
+    assert_error_shape(&foreign, 403, "forbidden");
+    let message = foreign.json()["error"]["message"].clone();
+    assert!(
+        message
+            .as_str()
+            .is_some_and(|m| m.contains("only items it created"))
+    );
+    // An unknown item is 404; a bad body is 400; the audit holds no value.
+    let unknown = send_json(
+        &fx,
+        "PATCH",
+        "/v1/credentials/11111111-1111-4111-8111-111111111111",
+        &json!({"title": "X"}),
+    )
+    .await;
+    assert_error_shape(&unknown, 404, "not_found");
+    let bad = send_json(&fx, "PATCH", &path, &json!({"nope": 1})).await;
+    assert_error_shape(&bad, 400, "invalid_request");
+    // A web login moved to a database address.
+    let login = send_json(
+        &fx,
+        "POST",
+        "/v1/credentials",
+        &json!({"workspace": "shop-frontend", "title": "Shop - admin", "environment": "dev",
+                "target": "https://shop.example.test/login",
+                "payload": {"kind": "web_login", "username": "canary-u", "password": "canary-p"}}),
+    )
+    .await;
+    assert_eq!(login.status, 201);
+    let login_id = login.json()["item"]["id"].as_str().expect("id").to_owned();
+    let refused = send_json(
+        &fx,
+        "PATCH",
+        &format!("/v1/credentials/{login_id}"),
+        &json!({"target": "postgres://u:canary-pw@db.example.test/shop"}),
+    )
+    .await;
+    assert_error_shape(&refused, 422, "validation_failed");
+    let text = String::from_utf8_lossy(&refused.body).into_owned();
+    assert!(
+        text.contains("database")
+            && !text.contains("canary-pw")
+            && !text.contains("db.example.test")
+    );
+    // The catalog filters by category, in any case of the workspace slug.
+    let page = fx
+        .client()
+        .get(
+            "/v1/credentials?workspace=SHOP-FRONTEND&category=ops",
+            &fx.token,
+        )
+        .await;
+    assert_eq!(page.status, 200);
+    assert_eq!(page.json()["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(audit_types(&fx, "item.update").await, 3);
     fx.stop().await;
 }

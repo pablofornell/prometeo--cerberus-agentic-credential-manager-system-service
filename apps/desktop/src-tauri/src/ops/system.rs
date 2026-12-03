@@ -27,7 +27,7 @@ pub async fn audit_query(
     query: AuditQueryView,
 ) -> IpcResult<Vec<AuditEntryView>> {
     check(window, "audit_query")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::audit_query(&core, &ctx, query).await
 }
 

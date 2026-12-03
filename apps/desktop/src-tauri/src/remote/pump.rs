@@ -196,6 +196,8 @@ pub async fn drive(backend: Arc<RemoteBackend>, out: UnboundedSender<WireEvent>)
     let mut link = backend.subscribe();
     let mut shown: Option<Option<u64>> = None;
     let mut retry = FIRST_RETRY;
+    // The session that already had a stream: a second one means that events may be lost.
+    let mut streamed: Option<u64> = None;
     let mut ticker = tokio::time::interval(TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -230,6 +232,16 @@ pub async fn drive(backend: Arc<RemoteBackend>, out: UnboundedSender<WireEvent>)
         match backend.events().await {
             Ok((serial, mut stream)) => {
                 retry = FIRST_RETRY;
+                if streamed == Some(serial)
+                    && out
+                        .send(WireEvent::VaultStateChanged {
+                            state: VaultState::Unlocked,
+                        })
+                        .is_err()
+                {
+                    return;
+                }
+                streamed = Some(serial);
                 // Requests may have come and gone while no stream was open.
                 if !recount(&backend, &out).await {
                     return;

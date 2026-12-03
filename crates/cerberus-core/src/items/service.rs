@@ -126,6 +126,50 @@ pub struct ItemDetail {
 pub(crate) type CreateCheck<'a> =
     &'a (dyn Fn(&Index, &ItemMeta) -> Result<(), (CoreError, &'static str)> + Sync);
 
+/// A policy check for an agent update, run under the write guard on the metadata before and after
+/// the change. Both must pass (ADR-0017 rule 5). It returns the refusal and the decision name for
+/// the audit event.
+pub(crate) type UpdateCheck<'a> =
+    &'a (dyn Fn(&Index, &ItemMeta, &ItemMeta) -> Result<(), (CoreError, &'static str)> + Sync);
+
+/// A partial change an agent asks for on an item it created. `None` leaves a field as it is. An
+/// empty `role_label` or `target` clears it (the normalization drops an empty text).
+#[derive(Debug, Default)]
+pub(crate) struct AgentChange {
+    /// New workspace.
+    pub workspace_id: Option<WorkspaceId>,
+    /// New title.
+    pub title: Option<String>,
+    /// New description.
+    pub description: Option<String>,
+    /// New environment.
+    pub environment: Option<Environment>,
+    /// New role label.
+    pub role_label: Option<String>,
+    /// New category.
+    pub category: Option<String>,
+    /// New tags (replace the list).
+    pub tags: Option<Vec<String>>,
+    /// New target.
+    pub target: Option<String>,
+    /// Facts to add to or replace in the item metadata (SSH and RustDesk facts of the payload).
+    pub custom: BTreeMap<String, String>,
+    /// New end of life.
+    pub expires_at: Option<Timestamp>,
+    /// A new secret of the same kind.
+    pub payload: Option<Payload>,
+}
+
+/// True for a `custom` key that the payload of an item of `kind` gives (SSH host facts, RustDesk
+/// connection facts). The machine name and the settings are the person's and stay.
+fn derived_custom_key(kind: ItemKind, key: &str) -> bool {
+    match kind {
+        ItemKind::SshKey => super::ssh::derived_keys().contains(&key),
+        ItemKind::Rustdesk => super::rustdesk::derived_keys().contains(&key),
+        _ => false,
+    }
+}
+
 /// One entry of the version history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemVersionInfo {
@@ -210,6 +254,14 @@ impl Who<'_> {
         match self {
             Self::Operator(ctx) => CreatedBy::Operator(ctx.operator_id),
             Self::Agent(ctx) => CreatedBy::Agent(ctx.agent_id),
+        }
+    }
+
+    /// `operator:<id>` or `agent:<id>`, as a lease row keeps who revoked it.
+    fn label(self) -> String {
+        match self {
+            Self::Operator(ctx) => format!("operator:{}", ctx.operator_id),
+            Self::Agent(ctx) => format!("agent:{}", ctx.agent_id),
         }
     }
 
@@ -609,15 +661,112 @@ impl VaultService {
     ) -> Result<ItemDetail, CoreError> {
         let who = Who::Operator(ctx);
         let input = normalize_input(input.into());
-        let replace = matches!(input.payload, PayloadChange::Replace(_));
         if let PayloadChange::Replace(payload) = &input.payload {
             let mut problems = validate_fields(&input, payload.kind());
             problems.extend(validate_payload(payload));
             problems_to_result(problems)?;
         }
         let mut guard = self.write_guard(who).await?;
-        let now = self.clock().now();
+        let checked = self.checked_item(&guard, id).await?;
+        self.update_locked(who, &mut guard, checked, input, None)
+            .await
+    }
+
+    /// Changes an item the agent created (a partial change, see [`AgentChange`]). The caller has
+    /// checked scope, visibility and ownership; this runs `check` on the metadata before and after
+    /// the change under the write guard, so no grant change can land between the check and the
+    /// write. A refusal writes `item.update` with the error code and the decision name. A move to
+    /// another environment or workspace ends the live approval leases, as for an operator.
+    ///
+    /// # Errors
+    /// [`CoreError::NotFound`], [`CoreError::Forbidden`] (not the creator, or the workspace is
+    /// gone), the refusal of `check`, [`CoreError::Validation`], [`CoreError::Conflict`] (the new
+    /// title is used by an item the agent can find), [`CoreError::Locked`], or a storage error.
+    pub(crate) async fn update_item_as_agent(
+        &self,
+        ctx: &AgentContext,
+        id: ItemId,
+        change: AgentChange,
+        check: UpdateCheck<'_>,
+    ) -> Result<ItemDetail, CoreError> {
+        let who = Who::Agent(ctx);
+        let mut guard = self.write_guard(who).await?;
         let (old, current) = self.checked_item(&guard, id).await?;
+        if old.created_by != who.created_by() {
+            return Err(CoreError::Forbidden);
+        }
+        let text = |s: &Zeroizing<String>| s.as_str().to_owned();
+        let environment = change.environment.unwrap_or(old.environment);
+        let input = ItemInput {
+            workspace_id: change.workspace_id.unwrap_or(old.workspace_id),
+            title: change.title.unwrap_or_else(|| text(&old.title)),
+            description: change.description.unwrap_or_else(|| text(&old.description)),
+            role_label: change
+                .role_label
+                .or_else(|| old.role_label.as_ref().map(text)),
+            category: change.category.unwrap_or_else(|| text(&old.category)),
+            tags: change
+                .tags
+                .unwrap_or_else(|| old.tags.iter().map(text).collect()),
+            environment,
+            // Only an environment that stays `other` keeps its name; the normalization drops it
+            // for the other environments.
+            environment_name: (environment == old.environment)
+                .then(|| old.environment_name.as_ref().map(text))
+                .flatten(),
+            target: change.target.or_else(|| old.target.as_ref().map(text)),
+            // A new secret brings its own connection facts: the facts the old secret gave (SSH
+            // host, port and user, RustDesk servers and key) go, the person's own entries stay.
+            custom: old
+                .custom
+                .iter()
+                .filter(|(key, _)| change.payload.is_none() || !derived_custom_key(old.kind, key))
+                .map(|(k, v)| (k.clone(), text(v)))
+                .chain(change.custom)
+                .collect(),
+            expires_at: change.expires_at.or(old.expires_at),
+            max_uses: old.max_uses,
+            payload: change
+                .payload
+                .map_or(PayloadChange::Keep, PayloadChange::Replace),
+        };
+        let mut input = normalize_input(input);
+        // An agent never sees or sends the TOTP seed of a login, so a new password keeps the seed
+        // the item has (the seed is read under this write guard).
+        if old.has_totp
+            && let PayloadChange::Replace(Payload::WebLogin {
+                totp: totp @ None, ..
+            }) = &mut input.payload
+        {
+            let (_, _, stored) = self.open_current(&guard, id).await?;
+            *totp = stored.totp().cloned();
+        }
+        let kind = match &input.payload {
+            PayloadChange::Replace(payload) => payload.kind(),
+            PayloadChange::Keep => old.kind,
+        };
+        let mut problems = validate_fields(&input, kind);
+        if let PayloadChange::Replace(payload) = &input.payload {
+            problems.extend(validate_payload(payload));
+        }
+        problems_to_result(problems)?;
+        self.update_locked(who, &mut guard, (old, current), input, Some(check))
+            .await
+    }
+
+    /// The body of an update, under the write guard, after the item was checked. `check` is the
+    /// policy check of an agent update; an operator update has none.
+    async fn update_locked(
+        &self,
+        who: Who<'_>,
+        guard: &mut Unlocked,
+        (old, current): (ItemMeta, ItemRow),
+        input: ItemUpdate,
+        check: Option<UpdateCheck<'_>>,
+    ) -> Result<ItemDetail, CoreError> {
+        let id = old.id;
+        let replace = matches!(input.payload, PayloadChange::Replace(_));
+        let now = self.clock().now();
         let kind = match &input.payload {
             PayloadChange::Replace(payload) => payload.kind(),
             PayloadChange::Keep => old.kind,
@@ -625,19 +774,45 @@ impl VaultService {
         if old.kind != kind {
             return Err(field("payload", "the kind of an item cannot change"));
         }
-        if !replace {
+        if !replace && check.is_none() {
             problems_to_result(validate_fields(&input, kind))?;
         }
-        if guard.index.workspace(&input.workspace_id).is_none() {
+        // An agent's unknown workspace (an ID no workspace has) is refused only after the field
+        // checks and the policy checks below, as plain `Forbidden`, so no answer depends on
+        // whether the workspace exists (DEC-FIX7-3).
+        let unknown_workspace = guard.index.workspace(&input.workspace_id).is_none();
+        if unknown_workspace && matches!(who, Who::Operator(_)) {
             return Err(field("workspace_id", "is not a known workspace"));
         }
-        if moves_to_used_title(&guard.index, &old, &input.workspace_id, &input.title, now) {
+        let clash = match who {
+            Who::Operator(_) => {
+                moves_to_used_title(&guard.index, &old, &input.workspace_id, &input.title, now)
+            }
+            // An agent counts only the items it can find (DEC-FIX7-3), and only when the title
+            // or the workspace changes.
+            Who::Agent(ctx) => {
+                let same = old.workspace_id == input.workspace_id
+                    && normalize(&old.title) == normalize(&input.title);
+                let sees =
+                    crate::policy::PolicyEngine::find_filter(&guard.index, ctx.agent_id, now);
+                !same
+                    && clashing_titles(
+                        &guard.index,
+                        &input.workspace_id,
+                        &input.title,
+                        Some(&old.id),
+                        now,
+                    )
+                    .any(sees)
+            }
+        };
+        if clash {
             return Err(CoreError::Conflict);
         }
         if input.max_uses.is_some_and(|m| old.use_count >= m) {
             return Err(field("max_uses", "must be above the uses so far"));
         }
-        let settings = self.load_item_settings(&guard).await?;
+        let settings = self.load_item_settings(guard).await?;
         let expires_at = settings
             .expiry(kind, input.expires_at, now)
             .map_err(CoreError::Validation)?;
@@ -654,10 +829,22 @@ impl VaultService {
             expires_at,
             now,
         );
+        if let Some(check) = check {
+            if let Err((error, decision)) = check(&guard.index, &old, &meta) {
+                return Err(self
+                    .refuse_agent_update(guard, who, id, error, decision)
+                    .await);
+            }
+            if unknown_workspace {
+                return Err(self
+                    .refuse_agent_update(guard, who, id, CoreError::Forbidden, "unknown_workspace")
+                    .await);
+            }
+        }
         let (version, ended) = match &input.payload {
             PayloadChange::Replace(payload) => {
                 let version = current.current_version + 1;
-                let (mut row, version_row) = seal_version(&guard, &meta, payload, version, now)?;
+                let (mut row, version_row) = seal_version(guard, &meta, payload, version, now)?;
                 row.created_at = current.created_at;
                 let write = Commit::NewVersion {
                     row: &row,
@@ -666,7 +853,7 @@ impl VaultService {
                 };
                 (
                     version,
-                    self.commit(&guard, ctx, (&old, &meta), &current, write)
+                    self.commit(guard, who, (&old, &meta), &current, write)
                         .await?,
                 )
             }
@@ -689,7 +876,7 @@ impl VaultService {
                 };
                 (
                     version,
-                    self.commit(&guard, ctx, (&old, &meta), &current, write)
+                    self.commit(guard, who, (&old, &meta), &current, write)
                         .await?,
                 )
             }
@@ -706,10 +893,28 @@ impl VaultService {
         } else {
             event.detail("payload", "kept")
         };
-        self.audit(&guard, event).await;
-        self.report_ended_leases(&guard, ctx, ended).await;
-        let exposed = self.exposure(&guard, id).await?;
+        self.audit(guard, event).await;
+        self.report_ended_leases(guard, who, ended).await;
+        let exposed = self.exposure(guard, id).await?;
         Ok(detail_of(&guard.index, &meta, version, exposed))
+    }
+
+    /// Writes `item.update` for a refused agent update (code and decision, no value) and gives
+    /// the error back.
+    async fn refuse_agent_update(
+        &self,
+        guard: &Unlocked,
+        who: Who<'_>,
+        id: ItemId,
+        error: CoreError,
+        decision: &'static str,
+    ) -> CoreError {
+        let event = who
+            .event(EventType::ItemUpdate, id)
+            .result(error.code().as_str())
+            .detail("decision", decision);
+        self.audit(guard, event).await;
+        error
     }
 
     /// Writes a change of an item. When the change moves the item to another environment or
@@ -724,7 +929,7 @@ impl VaultService {
     async fn commit(
         &self,
         unlocked: &Unlocked,
-        ctx: &OperatorContext,
+        who: Who<'_>,
         (old, new): (&ItemMeta, &ItemMeta),
         current: &ItemRow,
         write: Commit<'_>,
@@ -773,7 +978,7 @@ impl VaultService {
                 continue;
             }
             lease.revoked_at = Some(whole_ms(now));
-            lease.revoked_by = Some(format!("operator:{}", ctx.operator_id));
+            lease.revoked_by = Some(who.label());
             macs.sign_lease(&mut lease)?;
             tx.put_lease(&lease).await?;
             ended.revoked.push(lease);
@@ -783,26 +988,24 @@ impl VaultService {
     }
 
     /// Audits the leases [`Self::commit`] ended (after its commit).
-    async fn report_ended_leases(
-        &self,
-        unlocked: &Unlocked,
-        ctx: &OperatorContext,
-        ended: EndedLeases,
-    ) {
+    async fn report_ended_leases(&self, unlocked: &Unlocked, who: Who<'_>, ended: EndedLeases) {
         for id in ended.bad_mac {
             self.integrity_issue(unlocked, "leases", id.to_string())
                 .await;
         }
         for lease in ended.revoked {
-            let event = AuditEvent::new(
-                EventType::LeaseRevoke,
-                Actor::operator(ctx.operator_id.to_string()),
-            )
-            .request_id(ctx.request_id)
-            .target("lease", lease.id.to_string())
-            .detail("agent_id", lease.agent_id.to_string())
-            .detail("item_id", lease.item_id.to_string())
-            .detail("reason", "item_moved");
+            let (actor, request_id) = match who {
+                Who::Operator(ctx) => {
+                    (Actor::operator(ctx.operator_id.to_string()), ctx.request_id)
+                }
+                Who::Agent(ctx) => (Actor::agent(ctx.agent_id.to_string()), ctx.request_id),
+            };
+            let event = AuditEvent::new(EventType::LeaseRevoke, actor)
+                .request_id(request_id)
+                .target("lease", lease.id.to_string())
+                .detail("agent_id", lease.agent_id.to_string())
+                .detail("item_id", lease.item_id.to_string())
+                .detail("reason", "item_moved");
             self.audit(unlocked, event).await;
             self.emit(crate::vault::CoreEvent::LeaseChanged(lease.id));
         }
@@ -876,7 +1079,7 @@ impl VaultService {
             keep: settings.keep_for(meta.kind),
         };
         let ended = self
-            .commit(&guard, ctx, (&current_meta, &meta), &current, write)
+            .commit(&guard, who, (&current_meta, &meta), &current, write)
             .await?;
         guard.index.upsert_item_at(meta.clone(), new_version);
         self.audit(
@@ -886,7 +1089,7 @@ impl VaultService {
                 .detail("version", new_version),
         )
         .await;
-        self.report_ended_leases(&guard, ctx, ended).await;
+        self.report_ended_leases(&guard, who, ended).await;
         let exposed = self.exposure(&guard, id).await?;
         Ok(detail_of(&guard.index, &meta, new_version, exposed))
     }

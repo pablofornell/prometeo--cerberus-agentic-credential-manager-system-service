@@ -17,7 +17,7 @@ pub async fn grant_list(
     agent_id: Option<String>,
 ) -> IpcResult<Vec<GrantView>> {
     check(window, "grant_list")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::grant_list(&core, &ctx, agent_id).await
 }
 
@@ -57,7 +57,7 @@ pub async fn request_list_pending(
     window: &str,
 ) -> IpcResult<Vec<AccessRequestView>> {
     check(window, "request_list_pending")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::request_list_pending(&core, &ctx).await
 }
 
@@ -83,7 +83,7 @@ pub async fn request_deny(state: &DesktopState, window: &str, request: String) -
 /// `lease_list`.
 pub async fn lease_list(state: &DesktopState, window: &str) -> IpcResult<Vec<LeaseDetailView>> {
     check(window, "lease_list")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::lease_list(&core, &ctx).await
 }
 

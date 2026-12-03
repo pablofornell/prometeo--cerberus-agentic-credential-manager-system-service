@@ -78,9 +78,17 @@ enum Command {
     /// Show the vault state and the identity of this token.
     Status,
     /// Find items by app. Shows metadata only, never secrets.
+    ///
+    /// --app is required and is the workspace slug (lower case) or an app name. It is not a
+    /// positional argument.
+    #[command(
+        override_usage = "cerberus find --app <APP> [--env <ENV>] [--role <ROLE>] [--kind <KIND>] [--purpose <WHY>]\n       \
+                          Example: cerberus find --app shop --env staging --role admin",
+        after_help = "Examples:\n  cerberus find --app shop\n  cerberus find --app shop --env staging --role admin --purpose \"deploy the staging site\""
+    )]
     Find {
-        /// App name.
-        #[arg(long)]
+        /// App name or workspace slug (lower case), for example `shop`. Required: `cerberus find shop` does not work.
+        #[arg(long, value_name = "APP")]
         app: String,
         /// Environment: dev, staging, prod, other.
         #[arg(long = "env")]
@@ -161,13 +169,20 @@ enum Command {
     ///
     /// Each line is one item: {"workspace": "...", "title": "...", "environment": "dev", "payload": {"kind": "web_login",
     /// "username": "...", "password": "..."}}. Every line is checked before the first one is stored.
+    ///
+    /// The check includes the titles: a title that repeats inside the file (same workspace, case and
+    /// extra spaces do not matter, as on the server), or that an item of the same workspace in the vault
+    /// already has, stops the import before anything is stored. `--dry-run` runs the same check. The vault
+    /// part lists only the items this agent can see (it needs the catalog scope): a title of an item that
+    /// the agent cannot see is not known and can still stop the import. When the vault cannot be listed
+    /// the output says that only the file was checked.
     Import {
         /// File to read. Without it, standard input.
         file: Option<PathBuf>,
-        /// Check every line and store nothing.
+        /// Check every line and every title (in the file, and in the vault as far as this agent sees it) and store nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Skip the first N items: the ones that an import that stopped already stored.
+        /// Skip the first N items: the ones that an import that stopped already stored. They are not checked.
         #[arg(long, default_value_t = 0, value_name = "N")]
         skip: usize,
     },

@@ -88,6 +88,7 @@ Sources:
   server, before the release notes say that the feature is supported.
 
 ### OF-10: Local reads count as operator activity
+- **Status:** fixed (2026-12-03). The list reads that the UI repeats after live events use `DesktopState::session`.
 - **Finding:** in local mode every IPC command that reaches the vault goes through `DesktopState::operator`
   (`apps/desktop/src-tauri/src/state.rs`), which calls `note_operator_activity`. The UI refetches `agent_list` and
   `lease_list` after live `AgentActivity` and `LeaseChanged` events, so a window that nobody uses, with busy agents,

@@ -17,10 +17,17 @@ use crate::call::{Call, UNTRUSTED_LINE, api_error, mark_untrusted, success};
 use crate::{CATALOG_URI, schema, tools};
 
 /// What a model reads when it connects.
-const INSTRUCTIONS: &str = "Cerberus keeps credentials for you. Find one with find_credentials, \
-get it with get_credential, and give the lease back with release_credential when you are done. \
-Every secret you get is for the task only: never print it, log it or repeat it in your answer. \
-If a tool returns vault_locked, ask the person to unlock the vault, then call vault_status.";
+const INSTRUCTIONS: &str = "Cerberus keeps credentials for you. Find one with find_credentials or \
+list_credentials, get it with get_credential, and give the lease back with release_credential when you \
+are done. Every secret you get is for the task only: never print it, log it or repeat it in your answer. \
+If a tool returns vault_locked, ask the person to unlock the vault, then call vault_status.\n\
+To save a credential, call describe_kinds first, then store_secret with the kind that fits: database, \
+ssh_key, api_key, cloud, rustdesk, certificate, env_bundle, session_token, browser_session or note. \
+Use web_login only for the sign-in page of a web site, never for a database or a server. Store one item \
+per credential, titled 'App - what', and always fill in environment, role_label, target and tags. \
+Change or delete an item you saved with update_credential and delete_credential. If a save or a find is \
+refused, call my_access to see where you may work, or ask the owner for a grant. Workspace slugs are \
+lower case, and any case is accepted.";
 
 /// The JSON-RPC code of an error that carries a Cerberus error object (the server-error range).
 const CERBERUS_ERROR_CODE: i32 = -32000;

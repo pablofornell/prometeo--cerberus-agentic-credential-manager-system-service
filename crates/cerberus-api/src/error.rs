@@ -19,6 +19,8 @@ pub struct ApiError {
     pub request_id: RequestId,
     /// Optional details. Only the keys of ADR-0021.
     pub details: Box<ErrorDetails>,
+    /// A fixed message instead of the one of the code (never caller data).
+    pub message: Option<&'static str>,
 }
 
 impl ApiError {
@@ -29,6 +31,7 @@ impl ApiError {
             code,
             request_id,
             details: Box::default(),
+            message: None,
         };
         if code == ErrorCode::Unavailable {
             error.details.retry_after_seconds = Some(DEFAULT_UNAVAILABLE_RETRY_SECONDS);
@@ -40,6 +43,16 @@ impl ApiError {
     #[must_use]
     pub fn with_retry_after(mut self, seconds: u32) -> Self {
         self.details.retry_after_seconds = Some(seconds.max(1));
+        self
+    }
+
+    /// Replaces the message of a `forbidden` error by a fixed text that says what to do. Other
+    /// codes keep their message. The text must hold no caller data.
+    #[must_use]
+    pub fn with_forbidden_message(mut self, message: &'static str) -> Self {
+        if self.code == ErrorCode::Forbidden {
+            self.message = Some(message);
+        }
         self
     }
 
@@ -96,7 +109,10 @@ impl ApiError {
         ErrorResponse {
             error: ErrorBody {
                 code: self.code.into(),
-                message: self.code.default_message().to_owned(),
+                message: self
+                    .message
+                    .unwrap_or_else(|| self.code.default_message())
+                    .to_owned(),
                 request_id: *self.request_id.as_uuid(),
                 retryable: self.code.retryable(),
                 details,

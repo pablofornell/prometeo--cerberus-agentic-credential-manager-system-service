@@ -175,6 +175,27 @@ mirror_enum!(
 );
 
 mirror_enum!(
+    /// How a grant approves reads (ADR-0017).
+    GrantMode(crate::GrantMode) {
+        Auto => crate::GrantMode::Auto,
+        AskOnce => crate::GrantMode::AskOnce,
+        AskAlways => crate::GrantMode::AskAlways,
+        Deny => crate::GrantMode::Deny,
+    }
+);
+
+mirror_enum!(
+    /// A permission a grant can give (ADR-0017).
+    GrantPermission(crate::Permission) {
+        Find => crate::Permission::Find,
+        Read => crate::Permission::Read,
+        CreateSession => crate::Permission::CreateSession,
+        Write => crate::Permission::Write,
+        UseSsh => crate::Permission::UseSsh,
+    }
+);
+
+mirror_enum!(
     /// Stable error code (ADR-0021).
     ErrorCode(crate::ErrorCode) {
         InvalidRequest => crate::ErrorCode::InvalidRequest,
@@ -347,11 +368,29 @@ pub struct NoMatchHints {
     pub roles: Vec<String>,
     /// Item kinds that exist for the app.
     pub kinds: Vec<ItemKind>,
+    /// Present when `app_known` is false. One fixed text that covers both causes (the workspace
+    /// does not exist, or no grant lets this agent find items in it), so a no-match never tells
+    /// an agent which workspaces exist (DEC-FIX7-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
+
+/// The `hint` of a no-match whose app is not known to the agent.
+pub const NO_MATCH_UNKNOWN_APP_HINT: &str = "No item that this agent can find matches `app`. If `app` is a workspace, it does not exist or no grant lets this agent find items in it. Call my_access to see where this agent may work, or ask the owner for a grant.";
+
+/// The message of a refused create or update (`forbidden`). One text for "no grant" and "no such
+/// workspace", so the refusal never tells an agent which workspaces exist (DEC-FIX7-3).
+pub const WRITE_REFUSED_MESSAGE: &str = "No grant lets this agent write in that workspace and environment, or the workspace does not exist. Call my_access to see where this agent may write, or ask the owner for a grant.";
+
+/// The message of a refused update (`forbidden`): the agent did not create the item, or no grant
+/// lets it write there. One text for every cause, so it never tells an agent which items or
+/// workspaces exist (DEC-FIX7-3).
+pub const UPDATE_REFUSED_MESSAGE: &str = "This agent may change only items it created, and a grant must let it write in the workspace and environment, both before and after the change. Call my_access to see where this agent may write, or ask the owner for a grant.";
 
 impl From<crate::NoMatchHints> for NoMatchHints {
     fn from(value: crate::NoMatchHints) -> Self {
         Self {
+            hint: (!value.app_known).then(|| NO_MATCH_UNKNOWN_APP_HINT.to_owned()),
             app_known: value.app_known,
             environments: value
                 .environments
@@ -1045,4 +1084,171 @@ pub struct SshPrepareResponse {
     pub expires_at: Timestamp,
     /// The lease.
     pub lease: LeaseView,
+}
+
+// ---------------------------------------------------------------------------------- guidance
+
+/// One payload field of a kind, for `describe_kinds`.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct KindField {
+    /// Field name inside `payload` (REST) or `value` (MCP).
+    pub name: String,
+    /// True when the field must be given.
+    pub required: bool,
+    /// True when the value is a secret.
+    pub secret: bool,
+    /// What the field holds.
+    pub description: String,
+}
+
+/// One item kind: what it is for and which payload fields it has.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct KindInfo {
+    /// The kind.
+    pub kind: ItemKind,
+    /// What to store with this kind.
+    pub use_for: String,
+    /// What not to store with it, and which kind to use then.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub not_for: Option<String>,
+    /// Category an item of this kind gets when the agent gives none.
+    pub default_category: String,
+    /// True for a session kind: it expires (default 3600 seconds) and needs `sessions:write`.
+    pub session: bool,
+    /// The one field a plain string `value` stands for (MCP `store_secret`), or `null`.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub string_value_field: Option<String>,
+    /// The payload fields.
+    pub fields: Vec<KindField>,
+}
+
+/// `GET /kinds`: the kinds and the rules for storing a credential in a structured way.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct KindsResponse {
+    /// Every kind.
+    pub kinds: Vec<KindInfo>,
+    /// Short rules: one item per credential, the title form, the metadata to fill in.
+    pub rules: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------- access
+
+/// The time window of a grant.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AccessTimeWindow {
+    /// Days on which the window opens: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`.
+    pub days: Vec<String>,
+    /// Start, `HH:MM`, inclusive.
+    pub start: String,
+    /// End, `HH:MM`, exclusive. Before `start` means over midnight.
+    pub end: String,
+    /// IANA time zone.
+    pub tz: String,
+}
+
+/// The extra checks of a grant.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AccessConditions {
+    /// The grant works only inside this window.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub time_window: Option<AccessTimeWindow>,
+    /// Most secret reads per hour.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub max_reads_per_hour: Option<u32>,
+    /// The grant ends at this time.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime, required = true))]
+    pub expires_at: Option<Timestamp>,
+    /// A call needs a reason of at least 8 characters.
+    pub reason_required: bool,
+}
+
+/// One grant of the calling agent, in a form that shows no item.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AccessGrant {
+    /// Grant ID.
+    pub id: Uuid,
+    /// How reads are approved. `deny` blocks what it matches.
+    pub mode: GrantMode,
+    /// What the grant allows.
+    pub permissions: Vec<GrantPermission>,
+    /// Workspace slugs the grant names. When `any_workspace` is true: every workspace.
+    pub workspaces: Vec<String>,
+    /// True when the grant has no workspace limit.
+    pub any_workspace: bool,
+    /// Environments. Empty means every environment.
+    pub environments: Vec<Environment>,
+    /// Categories. Empty means every category.
+    pub categories: Vec<String>,
+    /// Tags. Empty means no tag limit.
+    pub tags: Vec<String>,
+    /// Kinds. Empty means every kind.
+    pub kinds: Vec<ItemKind>,
+    /// Role labels. Empty means every role.
+    pub roles: Vec<String>,
+    /// True when the grant is limited to single items (their IDs are not shown).
+    pub restricted_to_items: bool,
+    /// Extra checks.
+    pub conditions: AccessConditions,
+    /// True when `prod` reads may use `auto` mode.
+    pub allow_prod_auto: bool,
+}
+
+/// `GET /access`: where the calling agent may find, read and write.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AccessResponse {
+    /// Agent ID.
+    pub agent_id: Uuid,
+    /// Scopes of the key of this call.
+    pub scopes: Vec<Scope>,
+    /// The grants that are in force now (an ended grant is left out).
+    pub grants: Vec<AccessGrant>,
+    /// Workspace slugs the agent may know: the ones a grant names (all of them when a grant has
+    /// no workspace limit), and the ones of the items it can find (only with scope
+    /// `catalog:read`). A workspace is never listed otherwise.
+    pub workspaces: Vec<String>,
+}
+
+/// `GET /leases`: the active leases of the calling agent.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LeaseList {
+    /// The leases, soonest end first.
+    pub leases: Vec<LeaseView>,
+}
+
+// ---------------------------------------------------------------------------------- update
+
+/// `PATCH /credentials/{id}` body: a partial change of an item this agent created. A field that is
+/// missing stays as it is. An empty `role_label` or `target` clears it.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UpdateItemRequest {
+    /// Workspace slug (any case) to move the item to.
+    pub workspace: Option<String>,
+    /// Title.
+    pub title: Option<String>,
+    /// Description.
+    pub description: Option<String>,
+    /// Environment.
+    pub environment: Option<Environment>,
+    /// Role label.
+    pub role_label: Option<String>,
+    /// Category.
+    pub category: Option<String>,
+    /// Tags (replaces the list).
+    pub tags: Option<Vec<String>>,
+    /// Target: URL, host or app name.
+    pub target: Option<String>,
+    /// New lifetime in seconds from now.
+    pub ttl_seconds: Option<u32>,
+    /// A new secret of the same kind as the item. A new version.
+    pub payload: Option<SecretPayload>,
 }

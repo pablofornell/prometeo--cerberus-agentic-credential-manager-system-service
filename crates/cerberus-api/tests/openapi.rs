@@ -43,7 +43,7 @@ fn names(value: &Value, key: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-const METHODS: [&str; 4] = ["get", "post", "delete", "put"];
+const METHODS: [&str; 5] = ["get", "post", "delete", "put", "patch"];
 
 fn ref_name(schema: &Value) -> Option<String> {
     schema["$ref"]

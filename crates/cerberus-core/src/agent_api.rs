@@ -16,13 +16,22 @@
 //! Results that carry a secret have `handling` = [`HANDLING_SECRET`] (ADR-0028); T10 and T11
 //! copy it into the response body and convert the [`Payload`] to the wire form.
 
+mod guidance;
 #[cfg(test)]
 mod hardening;
+mod own;
 #[cfg(test)]
 mod regressions;
 pub mod ssh;
 #[cfg(test)]
+mod structured;
+#[cfg(test)]
 pub(crate) mod tests;
+mod update;
+
+pub use guidance::{KINDS, KindField, KindInfo, STORAGE_RULES};
+pub use own::{AccessConditions, AccessGrant, AccessView, AccessWindow, KindsView};
+pub use update::AgentItemUpdate;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -66,6 +75,14 @@ pub mod routes {
     pub const CREATE_SESSION: &str = "POST /v1/sessions";
     /// Agent deletes an item it created.
     pub const DELETE_ITEM: &str = "DELETE /v1/credentials/{id}";
+    /// Agent changes an item it created.
+    pub const UPDATE_ITEM: &str = "PATCH /v1/credentials/{id}";
+    /// The kinds and the storing rules (static).
+    pub const KINDS: &str = "GET /v1/kinds";
+    /// The agent's own grants and scopes.
+    pub const ACCESS: &str = "GET /v1/access";
+    /// The agent's own active leases.
+    pub const LEASES: &str = "GET /v1/leases";
     /// Ask for access ahead.
     pub const REQUEST_ACCESS: &str = "POST /v1/requests";
     /// Poll an access request.
@@ -209,12 +226,15 @@ pub struct TotpInput {
 /// `GET /v1/credentials` query.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogQuery {
-    /// Workspace slug or alias. An unknown one gives an empty page.
+    /// Workspace slug or alias, in any case. An unknown one, and one the agent has no grant for,
+    /// give an empty page.
     pub workspace: Option<String>,
     /// Environment.
     pub environment: Option<Environment>,
     /// Kind.
     pub kind: Option<ItemKind>,
+    /// Category (normalized compare).
+    pub category: Option<String>,
     /// Tag (normalized compare).
     pub tag: Option<String>,
     /// Free text: every word must be in title, description, role label, tags or target.
@@ -836,21 +856,29 @@ impl AgentApi {
             self.audit(event).await;
             return Err(error);
         }
+        if kind == ItemKind::WebLogin {
+            let url = match &input.payload {
+                Payload::WebLogin { url, .. } => url.as_deref(),
+                _ => None,
+            };
+            if let Err(error) = guidance::check_web_login(input.target.as_deref(), url) {
+                let event = by_agent(EventType::ItemCreate, ctx)
+                    .result(error.code().as_str())
+                    .detail("kind", serde_json::to_value(kind).unwrap_or_default())
+                    .detail("decision", "not_a_web_page");
+                self.audit(event).await;
+                return Err(error);
+            }
+        }
+        // An unknown workspace gets an ID that no workspace has. Every field check, the TTL check
+        // and the policy check then run exactly as for a known workspace the agent has no grant
+        // for (policy reads only the ID), and the create ends in the same plain `Forbidden`
+        // (DEC-FIX7-3): no answer depends on whether the workspace exists.
         let workspace_id = {
             let guard = self.service.unlocked().await?;
             guard.index.workspace_by_slug(&input.workspace)
-        };
-        // An unknown workspace is the same `Forbidden` as no grant, so a create never tells an
-        // agent which workspaces exist (DEC-FIX7-3).
-        let Some(workspace_id) = workspace_id else {
-            let error = CoreError::Forbidden;
-            let event = by_agent(EventType::ItemCreate, ctx)
-                .result(error.code().as_str())
-                .detail("kind", serde_json::to_value(kind).unwrap_or_default())
-                .detail("decision", "unknown_workspace");
-            self.audit(event).await;
-            return Err(error);
-        };
+        }
+        .unwrap_or_else(cerberus_types::WorkspaceId::generate);
         let expires_at = self
             .service
             .expiry_from_ttl(kind, input.ttl_seconds.map(u64::from))
@@ -1035,6 +1063,7 @@ fn catalog_items(
         None => None,
     };
     let tag = query.tag.as_deref().map(normalize);
+    let category = query.category.as_deref().map(normalize);
     let q_words = query.q.as_deref().map(words).unwrap_or_default();
     let mut rows: Vec<&ItemMeta> = index
         .iter_items()
@@ -1042,6 +1071,11 @@ fn catalog_items(
         .filter(|m| workspace.is_none_or(|w| w == m.workspace_id))
         .filter(|m| query.environment.is_none_or(|e| e == m.environment))
         .filter(|m| query.kind.is_none_or(|k| k == m.kind))
+        .filter(|m| {
+            category
+                .as_ref()
+                .is_none_or(|c| normalize(&m.category) == *c)
+        })
         .filter(|m| {
             tag.as_ref()
                 .is_none_or(|t| m.tags.iter().any(|x| normalize(x) == *t))

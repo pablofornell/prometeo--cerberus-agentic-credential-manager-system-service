@@ -17,7 +17,7 @@ use crate::state::DesktopState;
 /// `agent_list`.
 pub async fn agent_list(state: &DesktopState, window: &str) -> IpcResult<Vec<AgentView>> {
     check(window, "agent_list")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::agent_list(&core, &ctx).await
 }
 

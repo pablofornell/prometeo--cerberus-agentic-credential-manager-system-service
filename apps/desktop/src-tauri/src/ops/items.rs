@@ -21,7 +21,7 @@ const MAX_KEY_FILE_BYTES: u64 = 64 * 1024;
 /// `workspace_list`.
 pub async fn workspace_list(state: &DesktopState, window: &str) -> IpcResult<Vec<WorkspaceView>> {
     check(window, "workspace_list")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::workspace_list(&core, &ctx).await
 }
 
@@ -56,7 +56,7 @@ pub async fn item_list(
     filter: ItemFilterView,
 ) -> IpcResult<Vec<ItemSummaryView>> {
     check(window, "item_list")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::item_list(&core, &ctx, filter).await
 }
 
@@ -67,7 +67,7 @@ pub async fn item_get(
     item: String,
 ) -> IpcResult<ItemDetailView> {
     check(window, "item_get")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     handlers::item_get(&core, &ctx, item).await
 }
 
@@ -151,7 +151,7 @@ pub async fn item_versions(
     item: String,
 ) -> IpcResult<Vec<ItemVersionView>> {
     check(window, "item_versions")?;
-    let (core, ctx) = state.operator().await?;
+    let (core, ctx) = state.session().await?;
     let versions = core.item_versions(&ctx, id("id", &item)?).await?;
     Ok(versions.into_iter().map(Into::into).collect())
 }

@@ -60,6 +60,13 @@ async fn a_wrong_pin_fails_the_handshake() {
     let c = client(&server.url(), Trust::Pin(other.export.pin.clone()));
     let error = c.health().await.unwrap_err();
     assert!(matches!(error, ClientError::PinMismatch), "{error}");
+    let text = error.to_string();
+    assert!(
+        text.starts_with("certificate pin mismatch")
+            && text.contains("saved CA may be old")
+            && text.contains("update the pin"),
+        "{text}"
+    );
     assert_eq!(server.count(), 0, "no request may reach the server");
 }
 
@@ -140,6 +147,15 @@ async fn a_ca_file_of_another_ca_does_not_trust_the_server() {
     let c = client(&server.url(), Trust::CaFile(other.ca_file(dir.path())));
     let error = c.health().await.unwrap_err();
     assert!(matches!(error, ClientError::Tls(_)), "{error}");
+    // The text says in plain words that the saved CA may be old, and what to do.
+    let text = error.to_string();
+    assert!(
+        text.contains("saved CA may be old")
+            && text.contains("made again")
+            && text.contains("save the CA file again")
+            && text.contains("update the pin"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

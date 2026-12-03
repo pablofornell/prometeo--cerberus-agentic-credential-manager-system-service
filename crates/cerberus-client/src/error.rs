@@ -40,6 +40,11 @@ impl ApiError {
     }
 }
 
+/// What to do when the server certificate is not the one that the saved CA key or CA file names.
+/// The usual cause is a CA that was made again on the server: the saved file is then old.
+pub(crate) const OLD_CA_HINT: &str = "The saved CA may be old: if the CA of the server was made again, \
+    save the CA file again from Cerberus (Agents, Save CA file) and update the pin (CERBERUS_CA_PIN)";
+
 /// Everything that can go wrong in the SDK.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -53,7 +58,9 @@ pub enum ClientError {
     #[error("TLS handshake failed: {0}")]
     Tls(String),
     /// The server certificate chain does not match the pinned CA key.
-    #[error("certificate pin mismatch")]
+    #[error(
+        "certificate pin mismatch: the server certificate does not match the saved CA. {OLD_CA_HINT}"
+    )]
     PinMismatch,
     /// The call did not finish in time. The server may have done the work.
     #[error("timeout")]

@@ -75,6 +75,51 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/Internal' }
 
+  /kinds:
+    get:
+      tags: [credentials]
+      operationId: describeKinds
+      summary: Which kind is for what, with the payload fields of each kind, and the rules for a structured item (same data as MCP `describe_kinds`).
+      description: Static. It reads no item and needs no grant.
+      x-required-scope: status:read
+      responses:
+        '200':
+          description: The kinds and the rules for storing a credential in a structured way.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KindsResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '423': { $ref: '#/components/responses/Locked' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /access:
+    get:
+      tags: [service]
+      operationId: getAccess
+      summary: The grants and token scopes of the calling agent, and where it may work (same data as MCP `my_access`).
+      description: |
+        Grants are shown without the IDs of single items. The workspace slugs are the ones that a grant of the agent
+        names, all of them when a grant that allows something has no workspace limit, and (with scope `catalog:read`)
+        the ones of the items the agent can find. No other workspace is listed (DEC-FIX7-3).
+      x-required-scope: status:read
+      responses:
+        '200':
+          description: The access of the agent.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '423': { $ref: '#/components/responses/Locked' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+
   /vaults:
     get:
       tags: [service]
@@ -156,9 +201,10 @@ paths:
       x-required-scope: catalog:read
       x-permission: find
       parameters:
-        - { name: workspace, in: query, schema: { type: string, maxLength: 128 }, description: "Workspace slug." }
+        - { name: workspace, in: query, schema: { type: string, maxLength: 128 }, description: "Workspace slug. Slugs are lower case; any case is accepted. An unknown workspace, and one that no grant covers, give an empty page." }
         - { name: environment, in: query, schema: { $ref: '#/components/schemas/Environment' } }
         - { name: kind, in: query, schema: { $ref: '#/components/schemas/ItemKind' } }
+        - { name: category, in: query, schema: { type: string, maxLength: 64 }, description: "Category (compared in a normalized form)." }
         - { name: tag, in: query, schema: { type: string, maxLength: 50 } }
         - { name: q, in: query, schema: { type: string, maxLength: 256 }, description: "Words to match in title, description, tags, target." }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
@@ -231,6 +277,43 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '423': { $ref: '#/components/responses/Locked' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+    patch:
+      tags: [credentials]
+      operationId: updateCredential
+      summary: Change an item that this agent created (a partial change of the metadata and, with `payload`, of the secret).
+      description: |
+        Only the creator may change an item: an item of someone else that the agent can find gives 403, any other
+        item 404. Policy `write` (`create_session` for session kinds) must allow the item as it is now AND as it will
+        be after the change. A missing field stays as it is; an empty `role_label` or `target` clears it. `payload`
+        must have the kind of the item and makes a new version. Moving the item to another environment or workspace
+        ends its live approval leases. A `web_login` whose new `target` or `url` is plainly not a web page gives 422.
+        The workspace slug is accepted in any case. Body limit 1 MiB.
+      x-required-scope: "secrets:write, or sessions:write for kinds session_token and browser_session"
+      x-permission: "write, or create_session for kinds session_token and browser_session"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateItemRequest' }
+      responses:
+        '200':
+          description: Item changed. The response holds metadata only.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '423': { $ref: '#/components/responses/Locked' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/Internal' }
@@ -513,6 +596,26 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/Internal' }
 
+  /leases:
+    get:
+      tags: [leases]
+      operationId: listLeases
+      summary: The active leases of the calling agent (same data as MCP `list_leases`).
+      x-required-scope: requests
+      responses:
+        '200':
+          description: The active leases of this agent, soonest end first.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeaseList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '423': { $ref: '#/components/responses/Locked' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+
   /leases/{id}/release:
     parameters:
       - $ref: '#/components/parameters/LeaseIdPath'
@@ -719,6 +822,7 @@ components:
         environments: { type: array, items: { $ref: '#/components/schemas/Environment' } }
         roles: { type: array, items: { type: string } }
         kinds: { type: array, items: { $ref: '#/components/schemas/ItemKind' } }
+        hint: { type: string, description: "Present when `app_known` is false. One fixed text for both causes: the workspace does not exist, or no grant lets this agent find items in it." }
 
     # ---------------------------------------------------------------- enums
     ItemKind:
@@ -1144,6 +1248,107 @@ components:
       properties:
         lease_id: { type: string, format: uuid }
         released_at: { type: string, format: date-time }
+
+    # ---------------------------------------------------------------- guidance, access, update
+    GrantMode:
+      type: string
+      enum: [auto, ask_once, ask_always, deny]
+    GrantPermission:
+      type: string
+      enum: [find, read, create_session, write, use_ssh]
+    KindField:
+      type: object
+      additionalProperties: false
+      required: [name, required, secret, description]
+      properties:
+        name: { type: string }
+        required: { type: boolean }
+        secret: { type: boolean }
+        description: { type: string }
+    KindInfo:
+      type: object
+      additionalProperties: false
+      required: [kind, use_for, not_for, default_category, session, string_value_field, fields]
+      properties:
+        kind: { $ref: '#/components/schemas/ItemKind' }
+        use_for: { type: string }
+        not_for: { type: [string, 'null'] }
+        default_category: { type: string }
+        session: { type: boolean, description: "A session kind expires (default 3600 seconds) and needs `sessions:write`." }
+        string_value_field: { type: [string, 'null'], description: "The one field a plain string `value` stands for (MCP `store_secret`)." }
+        fields: { type: array, items: { $ref: '#/components/schemas/KindField' } }
+    KindsResponse:
+      type: object
+      additionalProperties: false
+      required: [kinds, rules]
+      properties:
+        kinds: { type: array, items: { $ref: '#/components/schemas/KindInfo' } }
+        rules: { type: array, items: { type: string } }
+    AccessTimeWindow:
+      type: object
+      additionalProperties: false
+      required: [days, start, end, tz]
+      properties:
+        days: { type: array, items: { type: string, enum: [mon, tue, wed, thu, fri, sat, sun] } }
+        start: { type: string, description: "HH:MM, inclusive." }
+        end: { type: string, description: "HH:MM, exclusive. Before `start` means over midnight." }
+        tz: { type: string }
+    AccessConditions:
+      type: object
+      additionalProperties: false
+      required: [time_window, max_reads_per_hour, expires_at, reason_required]
+      properties:
+        time_window: { oneOf: [ { $ref: '#/components/schemas/AccessTimeWindow' }, { type: 'null' } ] }
+        max_reads_per_hour: { type: [integer, 'null'] }
+        expires_at: { type: [string, 'null'], format: date-time }
+        reason_required: { type: boolean }
+    AccessGrant:
+      type: object
+      additionalProperties: false
+      required: [id, mode, permissions, workspaces, any_workspace, environments, categories, tags, kinds, roles, restricted_to_items, conditions, allow_prod_auto]
+      properties:
+        id: { type: string, format: uuid }
+        mode: { $ref: '#/components/schemas/GrantMode' }
+        permissions: { type: array, items: { $ref: '#/components/schemas/GrantPermission' } }
+        workspaces: { type: array, items: { type: string }, description: "Slugs the grant names; every workspace when `any_workspace` is true (empty for a deny grant)." }
+        any_workspace: { type: boolean }
+        environments: { type: array, items: { $ref: '#/components/schemas/Environment' }, description: "Empty means every environment." }
+        categories: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        kinds: { type: array, items: { $ref: '#/components/schemas/ItemKind' } }
+        roles: { type: array, items: { type: string } }
+        restricted_to_items: { type: boolean, description: "The grant is limited to single items. Their IDs are not shown." }
+        conditions: { $ref: '#/components/schemas/AccessConditions' }
+        allow_prod_auto: { type: boolean }
+    AccessResponse:
+      type: object
+      additionalProperties: false
+      required: [agent_id, scopes, grants, workspaces]
+      properties:
+        agent_id: { type: string, format: uuid }
+        scopes: { type: array, items: { $ref: '#/components/schemas/Scope' } }
+        grants: { type: array, items: { $ref: '#/components/schemas/AccessGrant' }, description: "The grants in force now. An ended grant is left out." }
+        workspaces: { type: array, items: { type: string } }
+    LeaseList:
+      type: object
+      additionalProperties: false
+      required: [leases]
+      properties:
+        leases: { type: array, items: { $ref: '#/components/schemas/LeaseView' } }
+    UpdateItemRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        workspace: { type: string, maxLength: 128, description: "Workspace slug (any case) to move the item to." }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        environment: { $ref: '#/components/schemas/Environment' }
+        role_label: { type: string, maxLength: 64, description: "Empty clears it." }
+        category: { type: string, maxLength: 64 }
+        tags: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 50 }, description: "Replaces the list." }
+        target: { type: string, maxLength: 512, description: "Empty clears it." }
+        ttl_seconds: { type: integer, minimum: 60, maximum: 31536000, description: "New lifetime from now." }
+        payload: { $ref: '#/components/schemas/SecretPayload' }
 
     # ---------------------------------------------------------------- ssh (T22)
     SshPrepareRequest:

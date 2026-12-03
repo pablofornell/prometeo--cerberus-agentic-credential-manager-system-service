@@ -174,6 +174,10 @@ impl PolicyEngine {
             Some(id) => Some(find_grant(&guard.index, &agent_ids, &id).ok_or(CoreError::NotFound)?),
             None => None,
         };
+        // A grant stays with its agent: an edit never moves access to another one.
+        if old.as_ref().is_some_and(|g| g.agent_id != input.agent_id) {
+            return Err(CoreError::Conflict);
+        }
         if input.allow_prod_auto || old.as_ref().is_some_and(|g| g.allow_prod_auto) {
             guard.session.authorize(ctx, OperatorRole::Owner)?;
         }

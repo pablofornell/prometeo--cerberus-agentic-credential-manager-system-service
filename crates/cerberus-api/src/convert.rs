@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use cerberus_core::CoreError;
 use cerberus_core::agent_api::{
-    AgentItemInput, AgentSessionInput, AgentStatusView, CatalogPage as CoreCatalogPage,
-    CreatedItem as CoreCreatedItem, PendingResult, RevealInput, SecretResult, TotpInput,
-    TotpResult,
+    AccessView, AgentItemInput, AgentItemUpdate, AgentSessionInput, AgentStatusView,
+    CatalogPage as CoreCatalogPage, CreatedItem as CoreCreatedItem, KindsView, PendingResult,
+    RevealInput, SecretResult, TotpInput, TotpResult,
 };
 use cerberus_core::approvals::{AccessRequestView as CoreAccessRequest, CreateAccess};
 use cerberus_core::items::{
@@ -22,13 +22,15 @@ use cerberus_core::resolve::{
 };
 use cerberus_crypto::SecretString;
 use cerberus_types::wire::{
-    AccessPermission, AccessRequestView, ApiKeySecret, BrowserSessionSecret, Candidate,
-    CatalogPage, CertificateSecret, CloudSecret, CreateAccessRequest, CreateItemRequest,
-    CreateSessionRequest, CreatedItem, DatabaseSecret, EnvBundleSecret, ItemSummary, LeaseView,
-    NoteSecret, PendingResponse, ReleaseResponse, ResolveMode, ResolveRequest, RevealRequest,
-    RustdeskSecret, Scope, SecretPayload, SecretResponse, SessionPayload, SessionTokenSecret,
-    SshKeySecret, StatusAgent, StatusResponse, TotpAlgorithmWire, TotpRequest, TotpResponse,
-    TotpSeedInput, WebLoginSecret, WireSecret,
+    AccessConditions, AccessGrant, AccessPermission, AccessRequestView, AccessResponse,
+    AccessTimeWindow, ApiKeySecret, BrowserSessionSecret, Candidate, CatalogPage,
+    CertificateSecret, CloudSecret, CreateAccessRequest, CreateItemRequest, CreateSessionRequest,
+    CreatedItem, DatabaseSecret, EnvBundleSecret, ItemSummary, KindField, KindInfo, KindsResponse,
+    LeaseList, LeaseView, NoteSecret, PendingResponse, ReleaseResponse, ResolveMode,
+    ResolveRequest, RevealRequest, RustdeskSecret, Scope, SecretPayload, SecretResponse,
+    SessionPayload, SessionTokenSecret, SshKeySecret, StatusAgent, StatusResponse,
+    TotpAlgorithmWire, TotpRequest, TotpResponse, TotpSeedInput, UpdateItemRequest, WebLoginSecret,
+    WireSecret,
 };
 use cerberus_types::{ItemId, LeaseId, Permission, RequestId};
 
@@ -104,6 +106,88 @@ pub fn catalog_page(page: CoreCatalogPage) -> CatalogPage {
         items: page.items.into_iter().map(item_summary).collect(),
         next_cursor: page.next_cursor,
     }
+}
+
+/// The wire form of the kinds guidance.
+#[must_use]
+pub fn kinds_response(view: KindsView) -> KindsResponse {
+    KindsResponse {
+        kinds: view
+            .kinds
+            .iter()
+            .map(|info| KindInfo {
+                kind: info.kind.into(),
+                use_for: info.use_for.to_owned(),
+                not_for: info.not_for.map(str::to_owned),
+                default_category: info.default_category.to_owned(),
+                session: info.session,
+                string_value_field: info.string_value_field.map(str::to_owned),
+                fields: info
+                    .fields
+                    .iter()
+                    .map(|field| KindField {
+                        name: field.name.to_owned(),
+                        required: field.required,
+                        secret: field.secret,
+                        description: field.description.to_owned(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        rules: view.rules.iter().map(|rule| (*rule).to_owned()).collect(),
+    }
+}
+
+/// The wire form of the access view.
+#[must_use]
+pub fn access_response(view: AccessView) -> AccessResponse {
+    AccessResponse {
+        agent_id: *view.agent_id.as_uuid(),
+        scopes: view.scopes.into_iter().map(Scope::from).collect(),
+        grants: view
+            .grants
+            .into_iter()
+            .map(|grant| AccessGrant {
+                id: *grant.id.as_uuid(),
+                mode: grant.mode.into(),
+                permissions: grant.permissions.into_iter().map(Into::into).collect(),
+                workspaces: grant.workspaces,
+                any_workspace: grant.any_workspace,
+                environments: grant.environments.into_iter().map(Into::into).collect(),
+                categories: grant.categories,
+                tags: grant.tags,
+                kinds: grant.kinds.into_iter().map(Into::into).collect(),
+                roles: grant.roles,
+                restricted_to_items: grant.restricted_to_items,
+                conditions: AccessConditions {
+                    time_window: grant.conditions.time_window.map(|window| AccessTimeWindow {
+                        days: window.days,
+                        start: window.start,
+                        end: window.end,
+                        tz: window.tz,
+                    }),
+                    max_reads_per_hour: grant.conditions.max_reads_per_hour,
+                    expires_at: grant.conditions.expires_at,
+                    reason_required: grant.conditions.reason_required,
+                },
+                allow_prod_auto: grant.allow_prod_auto,
+            })
+            .collect(),
+        workspaces: view.workspaces,
+    }
+}
+
+/// The wire form of the active leases of an agent.
+///
+/// # Errors
+/// `internal` when a lease permission is not `read` or `use_ssh`.
+pub fn lease_list(leases: Vec<CoreLease>, request_id: RequestId) -> Result<LeaseList, ApiError> {
+    Ok(LeaseList {
+        leases: leases
+            .into_iter()
+            .map(|lease| lease_view(lease, request_id))
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 /// The wire form of a created item.
@@ -515,12 +599,9 @@ pub fn totp_seed(input: TotpSeedInput) -> TotpSeed {
     }
 }
 
-/// The core input of `POST /credentials`.
-///
-/// # Errors
-/// A field problem when `totp` is sent for a kind other than `web_login`.
-pub fn create_item_input(req: CreateItemRequest) -> Result<AgentItemInput, CoreError> {
-    let custom = match &req.payload {
+/// The item metadata that a payload carries on the wire (SSH host facts, RustDesk connection).
+fn payload_custom(payload: &SecretPayload) -> BTreeMap<String, String> {
+    match payload {
         SecretPayload::SshKey(key) => SshMeta {
             machine: None,
             host: key.host.clone(),
@@ -536,7 +617,34 @@ pub fn create_item_input(req: CreateItemRequest) -> Result<AgentItemInput, CoreE
         }
         .into_custom(),
         _ => BTreeMap::new(),
-    };
+    }
+}
+
+/// The core input of `PATCH /credentials/{id}`.
+#[must_use]
+pub fn update_item_input(req: UpdateItemRequest) -> AgentItemUpdate {
+    let custom = req.payload.as_ref().map(payload_custom).unwrap_or_default();
+    AgentItemUpdate {
+        workspace: req.workspace,
+        title: req.title,
+        description: req.description,
+        environment: req.environment.map(Into::into),
+        role_label: req.role_label,
+        category: req.category,
+        tags: req.tags,
+        target: req.target,
+        custom,
+        ttl_seconds: req.ttl_seconds,
+        payload: req.payload.map(core_payload_without_totp),
+    }
+}
+
+/// The core input of `POST /credentials`.
+///
+/// # Errors
+/// A field problem when `totp` is sent for a kind other than `web_login`.
+pub fn create_item_input(req: CreateItemRequest) -> Result<AgentItemInput, CoreError> {
+    let custom = payload_custom(&req.payload);
     let payload = core_payload(req.payload, req.totp.map(totp_seed))?;
     Ok(AgentItemInput {
         workspace: req.workspace,

@@ -32,10 +32,11 @@ use crate::responses::{
 };
 use crate::sse::stream_events;
 use cerberus_types::wire::{
-    AccessRequestView, CandidatesBody, CatalogPage, CreateAccessRequest, CreateItemRequest,
-    CreateSessionRequest, CreatedItem, Environment, HealthResponse, ItemKind, PendingResponse,
-    ReleaseResponse, ResolveRequest, ResolveResponse, RevealRequest, SecretResponse,
-    SshPrepareRequest, SshPrepareResponse, StatusResponse, TotpRequest, TotpResponse,
+    AccessRequestView, AccessResponse, CandidatesBody, CatalogPage, CreateAccessRequest,
+    CreateItemRequest, CreateSessionRequest, CreatedItem, Environment, HealthResponse, ItemKind,
+    KindsResponse, LeaseList, PendingResponse, ReleaseResponse, ResolveRequest, ResolveResponse,
+    RevealRequest, SecretResponse, SshPrepareRequest, SshPrepareResponse, StatusResponse,
+    TotpRequest, TotpResponse, UPDATE_REFUSED_MESSAGE, UpdateItemRequest, WRITE_REFUSED_MESSAGE,
 };
 
 /// The audit route name of `POST /v1/credentials/{id}/ssh-prepare`.
@@ -44,8 +45,12 @@ const SSH_PREPARE_ROUTE: &str = cerberus_core::agent_api::ssh::routes::PREPARE;
 /// Seconds a client waits when every signing socket is in use.
 const SSH_FULL_RETRY_SECONDS: u32 = 60;
 
-const ALL_ROUTES: [&str; 13] = [
+const ALL_ROUTES: [&str; 17] = [
     core_routes::STATUS,
+    core_routes::KINDS,
+    core_routes::ACCESS,
+    core_routes::LEASES,
+    core_routes::UPDATE_ITEM,
     core_routes::RESOLVE,
     core_routes::CATALOG,
     core_routes::CREATE_ITEM,
@@ -103,10 +108,12 @@ impl<T: DeserializeOwned> FromRequest<AppState> for JsonBody<T> {
         if !is_json(&req) {
             return Err(ApiError::new(ErrorCode::UnsupportedMediaType, id));
         }
-        let large = req
-            .extensions()
-            .get::<MatchedPath>()
-            .is_some_and(|path| matches!(path.as_str(), "/v1/credentials" | "/v1/sessions"));
+        let large = req.extensions().get::<MatchedPath>().is_some_and(|path| {
+            matches!(
+                path.as_str(),
+                "/v1/credentials" | "/v1/credentials/{id}" | "/v1/sessions"
+            )
+        });
         let limits = state.limits();
         let limit = if large {
             limits.body_large_bytes
@@ -275,12 +282,14 @@ fn candidates(list: Vec<cerberus_core::resolve::Candidate>) -> CandidatesBody {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct CatalogParams {
-    /// Workspace slug.
+    /// Workspace slug. Any case is accepted; slugs are lower case.
     workspace: Option<String>,
     /// Environment.
     environment: Option<Environment>,
     /// Item kind.
     kind: Option<ItemKind>,
+    /// Category.
+    category: Option<String>,
     /// Tag.
     tag: Option<String>,
     /// Words to match in title, description, tags, target.
@@ -313,6 +322,7 @@ pub async fn catalog(
         workspace: params.workspace,
         environment: params.environment.map(Into::into),
         kind: params.kind.map(Into::into),
+        category: params.category,
         tag: params.tag,
         q: params.q,
         limit: params.limit,
@@ -339,7 +349,8 @@ pub async fn create_item(
     JsonBody(body): JsonBody<CreateItemRequest>,
 ) -> Result<Response, ApiError> {
     let input = core(convert::create_item_input(body), id)?;
-    let created = core(state.agent_api().create_item(&ctx, input).await, id)?;
+    let created = core(state.agent_api().create_item(&ctx, input).await, id)
+        .map_err(|error| error.with_forbidden_message(WRITE_REFUSED_MESSAGE))?;
     created_response(created, id)
 }
 
@@ -354,6 +365,87 @@ fn created_response(
         id,
         Some(location),
     )
+}
+
+/// `PATCH /credentials/{id}`: change an item this agent created.
+#[utoipa::path(
+    patch, path = "/credentials/{id}", operation_id = "updateCredential", tag = "credentials",
+    params(("id" = Uuid, Path, description = "Item ID.")),
+    request_body = UpdateItemRequest,
+    responses(
+        (status = 200, description = "Item changed. The response holds metadata only.", body = CreatedItem),
+        BadRequest, Unauthenticated, Forbidden, NotFound, Conflict, PayloadTooLarge,
+        UnsupportedMediaType, ValidationFailed, Locked, TooManyRequests, Internal
+    )
+)]
+pub async fn update_item(
+    State(state): State<AppState>,
+    Extension(ReqId(id)): Extension<ReqId>,
+    Extension(AgentCtx(ctx)): Extension<AgentCtx>,
+    Path(raw): Path<String>,
+    JsonBody(body): JsonBody<UpdateItemRequest>,
+) -> Result<Response, ApiError> {
+    let item: ItemId = parse_id(&raw, id)?;
+    let updated = core(
+        state
+            .agent_api()
+            .update_item(&ctx, item, convert::update_item_input(body))
+            .await,
+        id,
+    )
+    .map_err(|error| error.with_forbidden_message(UPDATE_REFUSED_MESSAGE))?;
+    json(StatusCode::OK, &convert::created_item(updated), id, None)
+}
+
+/// `GET /kinds`: which kind is for what, with the payload fields. Static.
+#[utoipa::path(
+    get, path = "/kinds", operation_id = "describeKinds", tag = "credentials",
+    responses(
+        (status = 200, description = "The kinds and the rules for storing a credential in a structured way.", body = KindsResponse),
+        Unauthenticated, Forbidden, Locked, TooManyRequests, Internal
+    )
+)]
+pub async fn describe_kinds(
+    State(state): State<AppState>,
+    Extension(ReqId(id)): Extension<ReqId>,
+    Extension(AgentCtx(ctx)): Extension<AgentCtx>,
+) -> Result<Response, ApiError> {
+    let view = core(state.agent_api().describe_kinds(&ctx).await, id)?;
+    json(StatusCode::OK, &convert::kinds_response(view), id, None)
+}
+
+/// `GET /access`: the grants and scopes of the calling agent, and where it may work.
+#[utoipa::path(
+    get, path = "/access", operation_id = "getAccess", tag = "service",
+    responses(
+        (status = 200, description = "The grants in a safe form, the token scopes, and the workspace slugs the agent may know.", body = AccessResponse),
+        Unauthenticated, Forbidden, Locked, TooManyRequests, Internal
+    )
+)]
+pub async fn get_access(
+    State(state): State<AppState>,
+    Extension(ReqId(id)): Extension<ReqId>,
+    Extension(AgentCtx(ctx)): Extension<AgentCtx>,
+) -> Result<Response, ApiError> {
+    let view = core(state.agent_api().my_access(&ctx).await, id)?;
+    json(StatusCode::OK, &convert::access_response(view), id, None)
+}
+
+/// `GET /leases`: the active leases of the calling agent.
+#[utoipa::path(
+    get, path = "/leases", operation_id = "listLeases", tag = "leases",
+    responses(
+        (status = 200, description = "The active leases of this agent, soonest end first.", body = LeaseList),
+        Unauthenticated, Forbidden, Locked, TooManyRequests, Internal
+    )
+)]
+pub async fn list_leases(
+    State(state): State<AppState>,
+    Extension(ReqId(id)): Extension<ReqId>,
+    Extension(AgentCtx(ctx)): Extension<AgentCtx>,
+) -> Result<Response, ApiError> {
+    let leases = core(state.agent_api().list_leases(&ctx).await, id)?;
+    json(StatusCode::OK, &convert::lease_list(leases, id)?, id, None)
 }
 
 /// `DELETE /credentials/{id}`: delete an item this agent created.
@@ -545,7 +637,8 @@ pub async fn create_session(
             .create_session(&ctx, convert::create_session_input(body))
             .await,
         id,
-    )?;
+    )
+    .map_err(|error| error.with_forbidden_message(WRITE_REFUSED_MESSAGE))?;
     created_response(created, id)
 }
 
@@ -675,9 +768,12 @@ async fn method_not_allowed(Extension(ReqId(id)): Extension<ReqId>) -> ApiError 
 pub(crate) fn v1(state: &AppState) -> Router<AppState> {
     let protected = Router::new()
         .route("/status", get(status))
+        .route("/kinds", get(describe_kinds))
+        .route("/access", get(get_access))
+        .route("/leases", get(list_leases))
         .route("/credentials/resolve", post(resolve))
         .route("/credentials", get(catalog).post(create_item))
-        .route("/credentials/{id}", delete(delete_item))
+        .route("/credentials/{id}", delete(delete_item).patch(update_item))
         .route("/credentials/{id}/reveal", post(reveal))
         .route("/credentials/{id}/totp", post(totp))
         .route("/credentials/{id}/ssh-prepare", post(ssh_prepare))

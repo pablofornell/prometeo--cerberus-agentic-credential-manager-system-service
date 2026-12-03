@@ -7,6 +7,7 @@ import { useCan } from "../../state/session";
 import { EmptyState } from "../../ui";
 import { QueryGate } from "../agents/QueryGate";
 import { useAgents, useWorkspaces } from "../agents/queries";
+import { AgentHeader } from "./AgentHeader";
 import { draftFromGrant, emptyDraft, type Draft } from "./draft";
 import { GrantBuilder } from "./GrantBuilder";
 import { GrantsPanel } from "./GrantsPanel";
@@ -22,12 +23,14 @@ export default function PoliciesScreen() {
   const canEdit = useCan("operator");
   const hashQuery = useHashQuery();
   const [pickedId, setPickedId] = useState<string | null>(() => hashQuery.get("agent"));
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
-  const [focusBuilder, setFocusBuilder] = useState(() => hashQuery.get("new") === "1");
+  // The draft belongs to one agent. When the list changes under the form, another agent starts with an empty one.
+  const [held, setHeld] = useState<{ agentId: string | null; draft: Draft }>(() => ({ agentId: null, draft: emptyDraft() }));
+  // Counts up each time the builder should move focus to its first choice.
+  const [focusToken, setFocusToken] = useState(() => (hashQuery.get("new") === "1" ? 1 : 0));
 
   const edit = (grant: GrantView_Serialize) => {
-    setDraft(draftFromGrant(grant));
-    setFocusBuilder(true);
+    setHeld({ agentId: grant.agent_id, draft: draftFromGrant(grant) });
+    setFocusToken((n) => n + 1);
   };
 
   return (
@@ -49,31 +52,41 @@ export default function PoliciesScreen() {
               />
             );
           }
-          const agent = list.find((a) => a.id === pickedId) ?? list[0];
-          if (!agent) return null;
+          // A revoked agent stays in the audit trail but cannot get grants, so it is never offered here. A link to one
+          // (`?agent=`) falls back to the first agent that can act.
+          const open = list.filter((a) => a.status !== "revoked");
+          const agent = open.find((a) => a.id === pickedId) ?? open[0];
+          if (!agent) {
+            return (
+              <EmptyState
+                as="h2"
+                icon="bot"
+                title={s("agent.allRevoked.title")}
+                body={s("agent.allRevoked.body")}
+                action={
+                  <Link className="btn primary" href="~/agents?new=1">
+                    {s("agent.none.action")}
+                  </Link>
+                }
+              />
+            );
+          }
           const spaces = workspaces.data ?? [];
+          const draft = held.agentId === null || held.agentId === agent.id ? held.draft : emptyDraft();
+          const setDraft = (next: Draft) => setHeld({ agentId: agent.id, draft: next });
           return (
             <div className="policies">
-              <div className="agent-pick">
-                <label htmlFor="agent-pick" className="secondary">{s("agent.pick")}</label>
-                <select
-                  id="agent-pick"
-                  className="input select"
-                  value={agent.id}
-                  onChange={(e) => {
-                    setPickedId(e.target.value);
-                    setDraft(emptyDraft());
-                  }}
-                >
-                  {list.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
-                <span className="small muted">{s("agent.note")}</span>
-              </div>
-              <GrantBuilder key={`${agent.id}-${draft.id ?? "new"}`} agent={agent} workspaces={spaces} draft={draft} setDraft={setDraft} canEdit={canEdit} focusOnMount={focusBuilder} />
+              <AgentHeader
+                agent={agent}
+                agents={open}
+                onPick={(id) => {
+                  setPickedId(id);
+                  setHeld({ agentId: id, draft: emptyDraft() });
+                }}
+              />
+              <GrantBuilder key={`${agent.id}-${draft.id ?? "new"}`} agent={agent} workspaces={spaces} draft={draft} setDraft={setDraft} canEdit={canEdit} focusToken={focusToken} />
               <div className="cols c-2">
-                <GrantsPanel agent={agent} workspaces={spaces} canEdit={canEdit} onEdit={edit} onNew={() => setFocusBuilder(true)} />
+                <GrantsPanel agent={agent} workspaces={spaces} canEdit={canEdit} onEdit={edit} onNew={() => setFocusToken((n) => n + 1)} />
                 <Simulator agentId={agent.id} agentName={agent.name} />
               </div>
             </div>

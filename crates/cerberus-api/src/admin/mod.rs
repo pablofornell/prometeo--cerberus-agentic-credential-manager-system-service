@@ -547,6 +547,9 @@ pub(crate) fn spawn_sweeper(state: AppState) -> Option<JoinHandle<()>> {
     let core = state.core().clone();
     let mut events = core.subscribe();
     Some(tokio::spawn(async move {
+        // An interval, not a sleep: agent events come often and must not put the sweep off.
+        let mut tick = tokio::time::interval(SWEEP_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 event = events.recv() => match event {
@@ -554,7 +557,7 @@ pub(crate) fn spawn_sweeper(state: AppState) -> Option<JoinHandle<()>> {
                     Ok(_) => continue,
                     Err(broadcast::error::RecvError::Closed) => return,
                 },
-                () = tokio::time::sleep(SWEEP_EVERY) => {}
+                _ = tick.tick() => {}
             }
             admin.sweep(&core).await;
         }

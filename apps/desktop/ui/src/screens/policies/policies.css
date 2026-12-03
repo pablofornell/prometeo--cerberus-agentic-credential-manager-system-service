@@ -1,26 +1,82 @@
 /* Policies screen. Tokens and base classes come from styles/app.css. */
 .policies { display: grid; gap: var(--s-5); }
 
-/* The builder is a sentence: plain secondary words, input-like controls for the choices. */
-.sentence { font-size: var(--t-body-lg-size); line-height: 52px; font-weight: 400; letter-spacing: -0.01em; color: var(--c-text-secondary); }
-/* Inline controls sit on the text baseline. The selects take the shared look (styles/extras.css, class "input select"); here only
-   the sentence-sized details. The same margin on every control keeps the word gaps even, and a wrapped line keeps its height. */
-.sentence select.input, .sentence .slot {
-  font-family: var(--font-sans); font-size: var(--t-body-size); font-weight: 500; letter-spacing: var(--t-body-track); color: var(--c-text-primary);
-  height: var(--ctl-md); line-height: calc(var(--ctl-md) - 2px); vertical-align: baseline; margin: 0 var(--s-0_5);
-}
-.sentence select.input { width: auto; max-width: 100%; }
-.sentence .slot { display: inline-block; padding: 0 var(--s-2_5); border: 1px solid var(--hair-ctl); border-radius: var(--r-sm); background-color: var(--c-bg-sunken); }
+/* Agent header: whose permissions this screen edits. */
+.policies .agent-head { display: grid; gap: var(--s-2_5); padding: var(--s-3_5) var(--s-4); background: var(--c-bg-surface); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--sh-raised); }
+.agent-top { display: flex; gap: var(--s-3_5) var(--s-4); align-items: center; flex-wrap: wrap; }
+.ava { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--c-bg-sunken); border: 1px solid var(--hair-ctl); color: var(--c-text-primary); }
+.ava.off { color: var(--c-text-muted); }
+.agent-id { flex: 1 1 240px; min-width: 0; display: grid; gap: var(--s-0_5); }
+.agent-id h2 { font-size: var(--t-title-lg-size); line-height: var(--t-title-lg-line); font-weight: 600; letter-spacing: var(--t-display-track); overflow-wrap: anywhere; }
+.agent-id .small { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-0_5) var(--s-2); }
+.agent-switch { flex: 0 1 240px; display: grid; gap: var(--s-1); min-width: 180px; }
+.agent-switch label { font-weight: 500; font-size: var(--t-body-sm-size); color: var(--c-text-secondary); }
+.agent-note { display: flex; gap: var(--s-1_5); align-items: flex-start; padding-top: var(--s-2_5); border-top: 1px solid var(--hair); }
+.agent-note .icon { flex: none; margin-top: 3px; }
+.policies .warn-text { color: var(--c-warning-fg); }
 
-/* Approval mode: a small segmented control. The chosen mode is solid ink, block is solid danger. */
-.modes { display: inline-flex; gap: var(--s-0_5); padding: var(--s-0_5); vertical-align: baseline; flex-wrap: wrap; border-radius: var(--r-sm); background: var(--c-bg-sunken); border: 1px solid var(--hair-ctl); }
-.modes button { font: inherit; font-family: var(--font-sans); font-size: var(--t-body-sm-size); line-height: 1; font-weight: 500; letter-spacing: var(--t-body-track); height: 34px; padding: 0 var(--s-3); border-radius: 4px; border: 1px solid transparent; background: transparent; color: var(--c-text-secondary); cursor: pointer;
-  transition: background-color var(--d-fast) var(--ease-standard), color var(--d-fast) var(--ease-standard); }
-.modes button:hover { background: var(--c-bg-hover); color: var(--c-text-primary); }
-.modes button[aria-checked="true"] { background: var(--c-accent-solid); border-color: var(--c-accent-solid); color: var(--c-accent-on-solid); }
-.modes button.block[aria-checked="true"] { background: var(--c-danger-solid); border-color: var(--c-danger-solid); color: var(--c-danger-on-solid); }
-.modes button:focus-visible { outline: 2px solid var(--c-focus-ring); outline-offset: 2px; }
-.modes button:disabled { opacity: 0.6; cursor: not-allowed; }
+/* The grant form: numbered steps read top to bottom. */
+.preset { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2_5) var(--s-3); background: var(--c-bg-sunken); border: 1px dashed var(--c-border-default); border-radius: var(--r-sm); }
+.gsteps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-4_5); }
+.gstep { display: grid; gap: var(--s-2_5); min-width: 0; }
+.gstep + .gstep { border-top: 1px solid var(--hair); padding-top: var(--s-4_5); }
+.gstep-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2_5); }
+.gstep h3, .gstep-title { font-size: var(--t-body-size); line-height: var(--t-body-line); font-weight: 600; letter-spacing: -0.01em; color: var(--c-text-primary); }
+.gstep-body { display: grid; gap: var(--s-3); min-width: 0; }
+.gstep .num { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--c-bg-strong); border: 1px solid var(--hair-ctl); color: var(--c-text-primary); font-size: var(--t-caption-size); font-weight: 600; line-height: 1; }
+
+/* Choice cards: a real radio in each card. The chosen card takes the ink border, "Block" takes the danger one. */
+.opts { display: grid; gap: var(--s-2); }
+.opts.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.opt { border: 1px solid var(--hair-ctl); border-radius: var(--r-sm); background: var(--c-bg-canvas); transition: background-color var(--d-fast) var(--ease-standard), border-color var(--d-fast) var(--ease-standard); min-width: 0; }
+.opt:hover:not(.off) { border-color: var(--c-border-strong); background: var(--c-bg-hover); }
+.opt.on { border-color: var(--c-accent-solid); background: var(--c-bg-selected); box-shadow: 0 0 0 1px var(--c-accent-solid); }
+.opt.danger.on { border-color: var(--c-danger-solid); box-shadow: 0 0 0 1px var(--c-danger-solid); }
+.opt:has(.opt-main input:focus-visible) { outline: 2px solid var(--c-focus-ring); outline-offset: 2px; }
+.opt.off { opacity: 0.6; }
+.opt-main { display: flex; gap: var(--s-2_5); align-items: flex-start; padding: var(--s-2_5) var(--s-3); cursor: pointer; }
+.opt.off .opt-main { cursor: not-allowed; }
+.opt-main input { appearance: none; flex: none; width: 18px; height: 18px; margin: 2px 0 0; border-radius: 50%; display: grid; place-content: center; background: var(--c-bg-canvas); border: 1.5px solid var(--c-border-default); cursor: inherit; }
+.opt-main input::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent-on-solid); transform: scale(0); transition: transform var(--d-fast) var(--ease-standard); }
+.opt-main input:checked { background: var(--c-accent-solid); border-color: var(--c-accent-solid); }
+.opt-main input:checked::after { transform: scale(1); }
+.opt.danger.on .opt-main input:checked { background: var(--c-danger-solid); border-color: var(--c-danger-solid); }
+.opt.danger.on .opt-main input:checked::after { background: var(--c-danger-on-solid); }
+.opt-text { display: grid; gap: var(--s-0_5); min-width: 0; }
+.opt-title { font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); font-weight: 600; color: var(--c-text-primary); }
+.opt-desc { font-size: var(--t-caption-size); line-height: 1.45; color: var(--c-text-secondary); text-wrap: pretty; }
+.opt-extra { padding: 0 var(--s-3) var(--s-3) calc(var(--s-3) + 18px + var(--s-2_5)); }
+.perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: var(--s-3); padding: var(--s-3); border: 1px dashed var(--c-border-default); border-radius: var(--r-sm); }
+@media (forced-colors: active) { .opt-main input { appearance: auto; } .opt.on { outline: 2px solid Highlight; } }
+
+/* Where: one row per dimension, label left, chips right. A long workspace list scrolls in a box of fixed height. */
+.where { display: grid; gap: var(--s-3); }
+.where-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2_5); align-items: start; }
+.where-label { font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); font-weight: 500; color: var(--c-text-secondary); padding-top: 5px; }
+.where-set { display: grid; gap: var(--s-2); min-width: 0; }
+.policies .where-set .chips { margin-top: 0; }
+.policies .where-filter { max-width: 280px; }
+.policies .chips.scroll { height: calc(3 * 28px + 2 * var(--s-1_5) + 6px); overflow-y: auto; align-content: flex-start; padding: 2px 4px 4px 2px; border: 1px solid var(--hair); border-radius: var(--r-sm); }
+.policies button.chip:focus-visible { outline: 2px solid var(--c-focus-ring); outline-offset: 2px; }
+@media (max-width: 760px) { .where-row { grid-template-columns: minmax(0, 1fr); gap: var(--s-1_5); } .where-label { padding-top: 0; } }
+
+/* Step 4 is a disclosure: closed by default, it says how many limits are set. */
+.gstep details > summary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2_5); list-style: none; }
+.gstep details > summary::-webkit-details-marker { display: none; }
+.gstep details > summary > .icon { margin-left: auto; transition: transform var(--d-fast) var(--ease-standard); }
+.gstep details[open] > summary > .icon { transform: rotate(180deg); }
+.limits { margin-top: var(--s-3); gap: var(--s-4); }
+.limits .cond { margin-top: 0; }
+.limits .cond .full-row { grid-column: 1 / -1; }
+.perm-grid .hint { font-size: var(--t-caption-size); color: var(--c-text-muted); }
+
+/* The summary and Save: the grant in words, with Save beside it. */
+.gfoot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s-3) var(--s-4); padding: var(--s-3) var(--s-3_5); background: var(--c-bg-sunken); border: 1px solid var(--hair); border-radius: var(--r-sm); }
+.gsummary { flex: 1 1 320px; display: grid; gap: var(--s-1); min-width: 0; }
+.sum-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-1_5) var(--s-2_5); }
+.sum-line > p { flex: 1 1 260px; min-width: 0; font-size: var(--t-body-size); line-height: 28px; letter-spacing: 0; color: var(--c-text-secondary); text-wrap: pretty; }
+.sum-line > .mode { margin-top: 1px; }
+.gactions { flex: none; }
 
 /* Saved grants read as sentences: the human words carry the weight, wire values step back into mono. */
 .grants { list-style: none; margin: 0; padding: 0; }
@@ -29,8 +85,8 @@
 .grants li:last-child { padding-bottom: 0; border-bottom: 0; }
 .grants li > p, .grants li > div { flex: 1; min-width: 0; }
 .grants p { font-size: var(--t-body-size); line-height: 28px; letter-spacing: 0; color: var(--c-text-secondary); text-wrap: pretty; }
-.grants b { font-weight: 600; color: var(--c-text-primary); }
-.grants b.wire { font-family: var(--font-mono); font-feature-settings: "zero"; font-size: var(--t-mono-size); font-weight: 500; color: var(--c-text-secondary); padding: 1px 6px; margin: 0 1px; border-radius: var(--r-xs); background: var(--c-bg-strong); white-space: normal; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.grants b, .gsummary b { font-weight: 600; color: var(--c-text-primary); }
+.grants b.wire, .gsummary b.wire { font-family: var(--font-mono); font-feature-settings: "zero"; font-size: var(--t-mono-size); font-weight: 500; color: var(--c-text-secondary); padding: 1px 6px; margin: 0 1px; border-radius: var(--r-xs); background: var(--c-bg-strong); white-space: normal; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .grants .row-inline { flex: none; flex-wrap: nowrap; gap: var(--s-0_5); align-self: center; }
 .grants li > .mode { align-self: center; }
 
@@ -53,14 +109,11 @@
 .policies details > summary:focus-visible { outline: 2px solid var(--c-focus-ring); outline-offset: 2px; }
 .policies details[open] > summary { color: var(--c-text-primary); }
 .policies .chips { display: flex; flex-wrap: wrap; gap: var(--s-1_5); margin-top: var(--s-2_5); }
-.policies .agent-pick { display: flex; gap: var(--s-2_5); align-items: center; flex-wrap: wrap; }
-.policies .agent-pick label { font-weight: 500; font-size: var(--t-body-sm-size); color: var(--c-text-secondary); }
-.policies .agent-pick select { width: auto; }
-.policies .prod-switch { margin-top: var(--s-2); }
 .policies .sim-empty { padding: var(--s-3_5) var(--s-4); }
-@media (max-width: 760px) { .cond { grid-template-columns: 1fr; } .sentence { line-height: 52px; } }
+@media (max-width: 760px) { .cond { grid-template-columns: 1fr; } }
 .policies .cols.c-2 > * { min-width: 0; }
 .policies .panel.flush { overflow-x: auto; }
 .policies table.grid .mode { white-space: normal; height: auto; min-height: 26px; padding-block: 4px; line-height: 16px; }
 .policies table.grid td.small.secondary { font-variant-numeric: tabular-nums; }
 @media (max-width: 1600px) { .policies .cols.c-2 { grid-template-columns: minmax(0, 1fr); } }
+.gsummary b.wire { white-space: nowrap; }

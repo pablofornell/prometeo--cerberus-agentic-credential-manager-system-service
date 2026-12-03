@@ -65,7 +65,7 @@ export function GrantSentence({ grant, workspaces, id }: { grant: GrantView_Seri
         </>
       ) : (
         <>
-          {s("sentence.can")} <B>{join(perms, or)}</B>{" "}
+          {s("sentence.can")} <B>{join(perms, s("sentence.and"))}</B>{" "}
           {names.length ? (
             <>
               {s("sentence.itemsIn")} <W>{join(names, or)}</W>

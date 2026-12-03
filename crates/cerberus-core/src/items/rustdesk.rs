@@ -40,6 +40,16 @@ pub struct RustdeskMeta {
     pub server_key: Option<String>,
 }
 
+/// The `custom` keys that the payload of a RustDesk item gives.
+pub(super) const fn derived_keys() -> [&'static str; 4] {
+    [
+        KEY_RUSTDESK_ID,
+        KEY_ID_SERVER,
+        KEY_RELAY_SERVER,
+        KEY_SERVER_KEY,
+    ]
+}
+
 impl RustdeskMeta {
     /// The `custom` entries for these facts.
     #[must_use]

@@ -43,7 +43,7 @@ When the vault is locked, every agent gets HTTP 423 and no data.
 ## 3. Vault browser and items
 
 The vault screen lists workspaces in the sidebar. A workspace is an application or a project, for example
-`shop-frontend`. Use the filters for kind, environment and role label. Items with environment `prod` have a badge.
+`shop-frontend`. Its slug, the short name that agents and `cerberus` use, is lower case (a-z, 0-9 and `-`): a workspace named `Sotel` has the slug `sotel`. Use the filters for kind, environment and role label. Items with environment `prod` have a badge.
 Session items show a ring that counts down their time to live.
 
 Each item has a kind:
@@ -132,13 +132,17 @@ column and the connection in `extra`; a CSV import does not make RustDesk items.
 An agent is a client, such as a coding assistant or a test runner. In the agents screen:
 
 - **Create an agent.** Give it a name.
-- **Create a key.** A key is a token for the agent. The token is shown one time. Copy it into the agent's
-  configuration at once. An agent may have up to five live keys.
+- **Create a key.** A key is a token for the agent. The token is shown one time. Click **Save on this computer**: the app writes
+  the token (and the CA file) where agents on this computer read them, and the token never passes through a chat. Copy it by
+  hand only when the agent runs on another computer. Do not paste a token into a chat with an agent: if you did, rotate that key.
+  An agent may have up to five live keys.
 - **Rotate a key.** Make a new key. You choose how many seconds the old key keeps working (the overlap). After that
   the old key stops.
 - **Revoke a key.** The next call with that key gets HTTP 401. Open connections with that key are closed within
   about a second.
 - **Suspend or revoke an agent.** A suspended agent gets 401. A revoked agent cannot be used again.
+- **Save CA file.** Writes the CA certificate as `ca.pem`, the name that agents expect. A `ca.pem` that you saved before stops
+  working when the CA of the server is made again: save it again and give the agent the new pin.
 - **Snippets.** The screen shows integration snippets: an MCP JSON block, a curl command, and environment variables.
 
 A key can also be limited to some IP addresses, or to a client certificate. These limits are set on the key.

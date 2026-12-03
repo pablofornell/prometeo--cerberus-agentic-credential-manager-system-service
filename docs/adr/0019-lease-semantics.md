@@ -43,6 +43,16 @@ agent already has. The meaning of a lease must be exact.
 - Moving an item to another environment or workspace revokes its active approval leases.
 - Point 11: a revoked auto lease is deleted one hour after its original `expires_at`, so the point 7 block is kept.
 
+## Amendment (2026-12-03, timed approvals)
+
+- "15 minutes" and "session" are the choice of a person, so they hold until their end, also under `ask_always` and for
+  `prod`. Such a lease has the mark `max_uses = 2147483647` (shown as no limit). Only this mark or a one-use approval
+  serves `ask_always`, so an approval given under `ask_once` still does not serve a grant that was tightened.
+- A release by the agent of a timed `read` approval is written to the audit log and does not end it. The lease stays on
+  the Leases screen, and a person can revoke it there. A release of a `use_ssh` lease ends it, as before.
+- The TTL an agent asked for shortens only "Approve once".
+- A release of the agent's own lease that is already over succeeds and changes nothing.
+
 ## Consequences
 
 - The Leases screen (screen 9) shows real exposure, also for `auto` grants.

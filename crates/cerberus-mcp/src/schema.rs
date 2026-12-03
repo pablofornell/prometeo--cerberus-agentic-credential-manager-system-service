@@ -10,7 +10,7 @@ use serde_json::Value;
 const SCHEMAS: &str = include_str!("schemas.json");
 
 /// Tool names. Order matches `docs/api/mcp-tools.md`.
-pub const TOOL_NAMES: [&str; 8] = [
+pub const TOOL_NAMES: [&str; 14] = [
     "vault_status",
     "find_credentials",
     "get_credential",
@@ -19,10 +19,16 @@ pub const TOOL_NAMES: [&str; 8] = [
     "store_secret",
     "release_credential",
     "ssh_prepare",
+    "describe_kinds",
+    "my_access",
+    "list_credentials",
+    "update_credential",
+    "delete_credential",
+    "list_leases",
 ];
 
 /// What the model reads about each tool. Tools that return a secret say not to print it.
-const DESCRIPTIONS: [(&str, &str); 8] = [
+const DESCRIPTIONS: [(&str, &str); 14] = [
     (
         "vault_status",
         "Check if the Cerberus vault is unlocked and who you are. Call this first if other tools return vault_locked.",
@@ -45,7 +51,7 @@ const DESCRIPTIONS: [(&str, &str); 8] = [
     ),
     (
         "store_secret",
-        "Save a secret in the vault, for example a session token you just got. Session kinds need ttl_seconds or use the default of 3600 seconds. Do not repeat the secret in your answer.",
+        "Save one credential in the vault as a structured item. Pick the kind by what it is: database, ssh_key, api_key, cloud, rustdesk, certificate, env_bundle, session_token, browser_session or note. Use web_login only for the sign-in page of a web site, never for a database or a server. Store one item per credential, with a title like 'Shop - production database', and fill in environment, role_label, target and tags. Call describe_kinds for the value fields of each kind. Session kinds expire: set ttl_seconds or get the default of 3600 seconds. Do not repeat the secret in your answer.",
     ),
     (
         "release_credential",
@@ -54,6 +60,30 @@ const DESCRIPTIONS: [(&str, &str); 8] = [
     (
         "ssh_prepare",
         "Get an ssh-agent socket for an SSH key item. Set SSH_AUTH_SOCK to socket_path. The private key never leaves the vault.",
+    ),
+    (
+        "describe_kinds",
+        "Tell which credential kind is for what, with the value fields of each kind, and the rules for storing a credential in a structured way. Static: it reads no item and needs no grant. Call it before store_secret.",
+    ),
+    (
+        "my_access",
+        "Show your own grants, token scopes and the workspaces you may know, so you can tell where you may find, read and write. It shows no item and no secret. Call it when a create is refused or a find has no match.",
+    ),
+    (
+        "list_credentials",
+        "List the metadata of the credentials you can find, with filters by workspace, environment, kind, category, tag and text, in pages. It never returns a secret. Use get_credential with an id to get a secret.",
+    ),
+    (
+        "update_credential",
+        "Change a credential that you created: title, description, environment, role_label, category, tags, target, workspace, lifetime, or the secret itself (same kind; give kind with value). A field you leave out stays as it is. You cannot change an item of a person or of another agent. Do not repeat the secret in your answer.",
+    ),
+    (
+        "delete_credential",
+        "Delete a credential that you created. You cannot delete an item of a person or of another agent.",
+    ),
+    (
+        "list_leases",
+        "List your own active leases: id, item_id, permission, expires_at and uses_left. Use it to find a lease to release.",
     ),
 ];
 
@@ -128,8 +158,10 @@ fn with_defs(schema: &Value, defs: &Value, root_object: bool) -> Result<JsonObje
 fn annotations(name: &str) -> ToolAnnotations {
     let base = ToolAnnotations::new().open_world(false);
     match name {
-        "vault_status" | "find_credentials" | "get_totp" => base.read_only(true),
-        "release_credential" => base.destructive(true),
+        "vault_status" | "find_credentials" | "get_totp" | "describe_kinds" | "my_access"
+        | "list_credentials" | "list_leases" => base.read_only(true),
+        "release_credential" | "delete_credential" => base.destructive(true),
+        "update_credential" => base.destructive(false).idempotent(true),
         _ => base,
     }
 }
@@ -278,12 +310,26 @@ mod tests {
             let name = tool.name.to_string();
             assert_eq!(
                 hints.read_only_hint == Some(true),
-                ["vault_status", "find_credentials", "get_totp"].contains(&name.as_str()),
+                [
+                    "vault_status",
+                    "find_credentials",
+                    "get_totp",
+                    "describe_kinds",
+                    "my_access",
+                    "list_credentials",
+                    "list_leases"
+                ]
+                .contains(&name.as_str()),
                 "{name}"
             );
             assert_eq!(
                 hints.destructive_hint == Some(true),
-                name == "release_credential",
+                ["release_credential", "delete_credential"].contains(&name.as_str()),
+                "{name}"
+            );
+            assert_eq!(
+                hints.destructive_hint == Some(false),
+                name == "update_credential",
                 "{name}"
             );
         }

@@ -39,6 +39,7 @@ function facts({ url, pin, vault, agent, files }: PromptFacts): string[] {
     agent
       ? `- Your agent in Cerberus: ${agent.name} (${agent.id})`
       : `- Agent ID: ask me for it, and put it in place of ${AGENT_PLACEHOLDER} everywhere below`,
+    `- The agent ID names the token file (token-<agent ID>) and is the one \`vault_status\` shows as the agent. \`vault_status\` also shows a key ID: that is the key, another identifier, and it does not go in a file name. If the two agent IDs differ, the file is of another agent: tell me.`,
   ];
 }
 
@@ -47,8 +48,8 @@ function secretsSteps(f: PromptFacts): string[] {
   const files = f.files ?? DEFAULT_FILES;
   const shell = files.os === "windows" ? "PowerShell" : "a shell";
   return [
-    `1. Token. Check only that ${tokenFile(files, f.agent?.id)} exists and is not empty; do not print it. If it is missing or empty, ask me to make or rotate a key in Cerberus (Agents) and click "Save on this computer": Cerberus then writes the file itself. If I cannot do that (Cerberus runs on another computer), make the empty file in ${shell} with \`${makeTokenFile(files, f.agent?.id)}\` and ask me to paste the token into the file with an editor. Never ask me for the token in this chat, and never write it into a project file, a command line, a log or a commit.`,
-    `2. CA. If ${files.ca_file} does not exist, ask me to click "Save CA file" in Cerberus (Agents, Agent setup prompt), or to export the CA to that path. Do not download it from the server yourself: the pin only protects you when the CA comes from me.`,
+    `1. Token. Check only that ${tokenFile(files, f.agent?.id)} exists and is not empty; do not print it. If it is missing or empty, ask me to make or rotate a key in Cerberus (Agents) and click "Save on this computer" (the best way: Cerberus writes the file itself and the token never passes through a chat). Only if I cannot do that (Cerberus runs on another computer), make the empty file in ${shell} with \`${makeTokenFile(files, f.agent?.id)}\` and ask me to paste the token into the file with an editor. Never ask me for the token in this chat, and never write it into a project file, a command line, a log or a commit. If a token was ever pasted into a chat, it has leaked: ask me to rotate that key.`,
+    `2. CA. If ${files.ca_file} does not exist, ask me to click "Save CA file" in Cerberus (Agents, Agent setup prompt), or to export the CA to that path. Do not download it from the server yourself: the pin only protects you when the CA comes from me. If I saved it under another name, use that path as the CA file. A saved CA file stops working when the CA of the server is made again: an \`UnknownIssuer\` or "pin mismatch" error means the file and the pin are old, so ask me to click "Save CA file" again and to give you the new pin.`,
   ];
 }
 
@@ -60,10 +61,31 @@ function importing(f: PromptFacts, withSettings: boolean): string[] {
   return [
     "Import secrets from files (only when I ask)",
     "- Do not read the values into this chat. Write a script that reads the file (HTML, a spreadsheet, a config) and prints one JSON item per line. Pipe it straight into Cerberus, which shows IDs and titles only:",
-    `- Check first: \`<script> | ${program} import --dry-run\`. Then store: \`<script> | ${program} import\`.`,
-    '- One line: {"workspace":"shop","title":"Shop admin","environment":"staging","payload":{"kind":"web_login","username":"...","password":"..."}}',
+    `- Check first: \`<script> | ${program} import --dry-run\`. Then store: \`<script> | ${program} import\`. Both stop before anything is stored when a title repeats in the file or in an item you can see in the same workspace (case does not matter). Change that title. \`--skip N\` skips the first N items that an earlier run stored.`,
+    "- One item per line. A web sign-in page:",
+    '  {"workspace":"shop","title":"Shop admin","environment":"staging","role_label":"admin","target":"https://shop.example/login","payload":{"kind":"web_login","username":"...","password":"..."}}',
+    "- A database:",
+    '  {"workspace":"shop","title":"Shop database","environment":"prod","role_label":"read-only","target":"db.shop.example:5432","payload":{"kind":"database","engine":"postgres","host":"db.shop.example","port":5432,"database":"shop","username":"...","password":"..."}}',
+    "- `workspace` is the slug of the workspace, in lower case. `role_label`, `target`, `tags` (a list), `category` and `description` are optional but fill them (see the next section).",
     "- Write every character that is not ASCII as \\uXXXX in the JSON (Python's `json.dumps` does it). Some shells damage such letters in a pipe, and then a wrong password is stored.",
     ...(withSettings ? ["- Set these in the same shell first:", indent(env?.code ?? "")] : []),
+    "",
+  ];
+}
+
+/** How to store a new secret, one item per credential. Only the tools differ between the MCP prompts and the CLI one. */
+function storing(withTools: boolean): string[] {
+  return [
+    "Store secrets in a structured way (only when I ask)",
+    "- One item per credential. Never put several logins in one item.",
+    ...(withTools
+      ? ["- First call `describe_kinds` (the fields of each kind) and `my_access` (the workspaces and environments you may write to)."]
+      : ["- The field names of each kind are in the examples above and in `cerberus store --help`. `cerberus status` shows who you are."]),
+    "- Choose the kind that fits: `web_login` only for a web sign-in page; `database` for a database; `ssh_key`; `api_key`; `cloud` (provider keys); `certificate`; `env_bundle` (the variables of one app); `session_token` or `browser_session` (short-lived); `rustdesk`; `note` as the last resort.",
+    "- Fill in: title (what it is; it must be unique in the workspace, ignoring case), environment (dev, staging, prod or other), role_label (admin, read-only, deploy, ...), target (URL, host or app name), tags and category.",
+    ...(withTools
+      ? ["- Fix an item you stored wrongly with `update_credential`, or remove it with `delete_credential`. Both work on your own items only. `list_credentials` lists what you can see."]
+      : ["- Remove an item you stored wrongly with `cerberus delete <id>` (your own items only)."]),
     "",
   ];
 }
@@ -93,7 +115,7 @@ function rules(): string[] {
 }
 
 const mcpTools = [
-  "Tools: `vault_status`, `find_credentials` (metadata only, no secret), `get_credential` (the secret, by id or by app, environment and role), `request_access` (ask a person), `get_totp`, `store_secret`, `release_credential`, `ssh_prepare` (an SSH agent socket, the key stays in the vault).",
+  "Tools: `vault_status`, `find_credentials` (metadata only, no secret), `get_credential` (the secret, by id or by app, environment and role), `request_access` (ask a person), `get_totp`, `store_secret`, `release_credential`, `ssh_prepare` (an SSH agent socket, the key stays in the vault), `describe_kinds` (the fields of each kind), `my_access` (what you may read and write), `list_credentials` (what you can see), `update_credential` and `delete_credential` (your own items only), `list_leases` (your open leases).",
 ];
 
 function claudeCode(f: PromptFacts): string[] {
@@ -113,6 +135,7 @@ function claudeCode(f: PromptFacts): string[] {
     ...mcpTools,
     "",
     ...importing(f, true),
+    ...storing(true),
     ...rules(),
   ];
 }
@@ -136,6 +159,7 @@ function genericMcp(f: PromptFacts): string[] {
     ...mcpTools,
     "",
     ...importing(f, true),
+    ...storing(true),
     ...rules(),
   ];
 }
@@ -160,6 +184,7 @@ function cli(f: PromptFacts): string[] {
     "- Exit codes: 70 not authenticated or no scope, 71 vault locked, 72 forbidden or approval denied, 73 no match or several matches, 74 other.",
     "",
     ...importing(f, false),
+    ...storing(false),
     ...rules(),
   ];
 }

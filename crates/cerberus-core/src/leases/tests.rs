@@ -151,7 +151,7 @@ async fn release_is_for_the_owner_agent_only() {
         .await;
     kit.grant_all(agent.agent_id, &[Permission::Read], GrantMode::AskOnce)
         .await;
-    let lease = approved_lease(&kit, &agent, item, ApprovalOption::Minutes15).await;
+    let lease = approved_lease(&kit, &agent, item, ApprovalOption::Once).await;
     assert!(matches!(
         kit.engine.release_lease(&other, lease.id).await,
         Err(CoreError::NotFound)
@@ -207,8 +207,80 @@ async fn approval_lease_does_not_serve_after_mode_change_and_auto_lease_does_not
     );
 }
 
+/// The person chose a time: an agent that releases after each read is not asked again before its
+/// end. A revoke by the person still ends it at once.
 #[tokio::test]
-async fn ask_always_lease_has_one_use() {
+async fn a_timed_approval_survives_a_release_until_its_end() {
+    for (mode, option) in [
+        (GrantMode::AskOnce, ApprovalOption::Minutes15),
+        (GrantMode::AskAlways, ApprovalOption::Minutes15),
+        (GrantMode::AskAlways, ApprovalOption::Session),
+    ] {
+        let kit = Kit::new().await;
+        let agent = kit.agent().await;
+        let item = kit
+            .item(&ItemSpec::new(kit.workspace, Environment::Staging))
+            .await;
+        kit.grant_all(agent.agent_id, &[Permission::Read], mode)
+            .await;
+        let lease = approved_lease(&kit, &agent, item, option).await;
+        assert_eq!(lease.uses_left, None);
+        for _ in 0..3 {
+            let read = kit
+                .engine
+                .authorize_secret(&agent, Kit::ask(item))
+                .await
+                .unwrap();
+            assert_eq!(granted(&read).id, lease.id);
+            kit.engine.release_lease(&agent, lease.id).await.unwrap();
+            kit.advance(60);
+        }
+        assert_eq!(kit.engine.list_leases(&kit.owner).await.unwrap().len(), 1);
+        if option == ApprovalOption::Minutes15 {
+            kit.advance(900);
+        } else {
+            kit.engine.revoke_lease(&kit.owner, lease.id).await.unwrap();
+        }
+        let next = kit
+            .engine
+            .authorize_secret(&agent, Kit::ask(item))
+            .await
+            .unwrap();
+        assert!(matches!(next, SecretAccess::Pending(_)));
+    }
+}
+
+/// A timed approval given under `ask_once` still does not serve a grant that was tightened.
+#[tokio::test]
+async fn a_timed_ask_once_approval_does_not_serve_ask_always() {
+    let kit = Kit::new().await;
+    let agent = kit.agent().await;
+    let item = kit
+        .item(&ItemSpec::new(kit.workspace, Environment::Staging))
+        .await;
+    let grant = kit
+        .grant_all(agent.agent_id, &[Permission::Read], GrantMode::AskOnce)
+        .await;
+    approved_lease(&kit, &agent, item, ApprovalOption::Session).await;
+    let mut change = input(
+        agent.agent_id,
+        Selector::default(),
+        &[Permission::Read],
+        GrantMode::AskAlways,
+    );
+    change.id = Some(grant.id);
+    kit.grant(change).await;
+    let next = kit
+        .engine
+        .authorize_secret(&agent, Kit::ask(item))
+        .await
+        .unwrap();
+    assert!(matches!(next, SecretAccess::Pending(_)));
+}
+
+/// The release after the last use of a one-use lease is not an error (ISSUES 11).
+#[tokio::test]
+async fn release_of_a_used_up_lease_is_ok() {
     let kit = Kit::new().await;
     let agent = kit.agent().await;
     let item = kit
@@ -216,7 +288,53 @@ async fn ask_always_lease_has_one_use() {
         .await;
     kit.grant_all(agent.agent_id, &[Permission::Read], GrantMode::Auto)
         .await;
-    let lease = approved_lease(&kit, &agent, item, ApprovalOption::Minutes15).await;
+    let lease = approved_lease(&kit, &agent, item, ApprovalOption::Once).await;
+    kit.engine
+        .authorize_secret(&agent, Kit::ask(item))
+        .await
+        .unwrap();
+    kit.engine.release_lease(&agent, lease.id).await.unwrap();
+    kit.engine.release_lease(&agent, lease.id).await.unwrap();
+}
+
+/// Every audited agent call tells the UI (the dashboard feed and the lists).
+#[tokio::test]
+async fn an_agent_read_sends_agent_activity() {
+    let kit = Kit::new().await;
+    let agent = kit.agent().await;
+    let item = kit.dev_item().await;
+    kit.grant_all(agent.agent_id, &[Permission::Read], GrantMode::Auto)
+        .await;
+    let mut events = kit.service.subscribe();
+    kit.engine
+        .authorize_secret(&agent, Kit::ask(item))
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let CoreEvent::AgentActivity {
+            agent_id,
+            event_type,
+            ..
+        } = event
+        {
+            assert_eq!(agent_id, agent.agent_id);
+            seen.push(event_type);
+        }
+    }
+    assert!(seen.contains(&"lease.use"), "{seen:?}");
+}
+
+#[tokio::test]
+async fn ask_always_once_lease_has_one_use() {
+    let kit = Kit::new().await;
+    let agent = kit.agent().await;
+    let item = kit
+        .item(&ItemSpec::new(kit.workspace, Environment::Prod))
+        .await;
+    kit.grant_all(agent.agent_id, &[Permission::Read], GrantMode::Auto)
+        .await;
+    let lease = approved_lease(&kit, &agent, item, ApprovalOption::Once).await;
     assert_eq!(lease.uses_left, Some(1), "prod forces ask_always: one use");
     let read = kit
         .engine
@@ -651,7 +769,7 @@ fn ttl_rules() {
         None,
         None,
     );
-    assert_eq!(always.max_uses, Some(1));
+    assert_eq!(always.max_uses, Some(TIMED_ASK_ALWAYS_USES));
     let lock_at = now + SignedDuration::from_hours(2);
     let session = ttl_for(
         ApprovalOption::Session,
@@ -683,7 +801,17 @@ fn ttl_rules() {
         None,
         Some(600),
     );
-    assert_eq!(asked.expires_at, now + SignedDuration::from_secs(600));
+    assert_eq!(asked.expires_at, now + eight_h, "the person chose the time");
+    let asked_once = ttl_for(
+        ApprovalOption::Once,
+        GrantMode::AskOnce,
+        eight_h,
+        None,
+        now,
+        None,
+        Some(60),
+    );
+    assert_eq!(asked_once.expires_at, now + SignedDuration::from_secs(60));
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -744,4 +872,26 @@ proptest! {
             }
         });
     }
+}
+
+/// An edit of a grant never moves it to another agent.
+#[tokio::test]
+async fn a_grant_edit_keeps_its_agent() {
+    let kit = Kit::new().await;
+    let agent = kit.agent().await;
+    let other = kit.agent().await;
+    let grant = kit
+        .grant_all(agent.agent_id, &[Permission::Read], GrantMode::AskOnce)
+        .await;
+    let mut moved = input(
+        other.agent_id,
+        Selector::default(),
+        &[Permission::Read],
+        GrantMode::AskOnce,
+    );
+    moved.id = Some(grant.id);
+    assert!(matches!(
+        kit.service.put_grant(&kit.owner, moved).await,
+        Err(CoreError::Conflict)
+    ));
 }

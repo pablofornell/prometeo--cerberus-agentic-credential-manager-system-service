@@ -95,20 +95,32 @@ async fn lists_the_tools_with_annotations_and_output_schemas() {
         );
     }
     let by = |name: &str| tools.iter().find(|t| t.name == name).expect("tool");
-    for name in ["vault_status", "find_credentials", "get_totp"] {
+    for name in [
+        "vault_status",
+        "find_credentials",
+        "get_totp",
+        "describe_kinds",
+        "my_access",
+        "list_credentials",
+        "list_leases",
+    ] {
         assert_eq!(
             by(name).annotations.as_ref().unwrap().read_only_hint,
-            Some(true)
+            Some(true),
+            "{name}"
         );
     }
-    assert_eq!(
-        by("release_credential")
-            .annotations
-            .as_ref()
-            .unwrap()
-            .destructive_hint,
-        Some(true)
-    );
+    for name in ["release_credential", "delete_credential"] {
+        assert_eq!(
+            by(name).annotations.as_ref().unwrap().destructive_hint,
+            Some(true),
+            "{name}"
+        );
+    }
+    let update = by("update_credential").annotations.as_ref().unwrap();
+    assert_ne!(update.read_only_hint, Some(true));
+    assert_eq!(update.destructive_hint, Some(false));
+    assert_eq!(update.idempotent_hint, Some(true));
     for name in ["get_credential", "get_totp", "store_secret"] {
         let description = by(name).description.clone().expect("description");
         assert!(
@@ -219,7 +231,7 @@ async fn get_credential_by_id_release_and_request_ids() {
     assert_eq!(released.is_error, Some(false), "{released:?}");
     assert_eq!(data(&released)["lease_id"], lease);
     let again = call(&client, "release_credential", json!({"lease_id": lease})).await;
-    assert_eq!(error_code(&again), "conflict");
+    assert_eq!(again.is_error, Some(false), "a second release is ok");
     fx.stop().await;
 }
 
@@ -742,5 +754,295 @@ async fn aud23_agent_written_item_text_is_marked_untrusted() {
                 .is_some_and(|s| s.starts_with("operator:")))
             .all(|i| i.get("untrusted_fields").is_none())
     );
+    fx.stop().await;
+}
+
+// ------------------------------------------------------------------ structured storage and QoL
+
+const WRITE_REFUSED: &str = "No grant lets this agent write in that workspace and environment, or the workspace does not exist. Call my_access to see where this agent may write, or ask the owner for a grant.";
+
+/// Gives the agent of the fixture `write` on everything, in `auto` mode.
+async fn grant_write(fx: &Fixture) {
+    use cerberus_core::policy::{Conditions, GrantInput, Selector};
+    fx.core
+        .put_grant(
+            &op_ctx(&fx.owner),
+            GrantInput {
+                id: None,
+                agent_id: fx.agent,
+                selector: Selector::default(),
+                permissions: [cerberus_types::Permission::Write].into_iter().collect(),
+                mode: cerberus_types::GrantMode::Auto,
+                conditions: Conditions::default(),
+                allow_prod_auto: false,
+            },
+        )
+        .await
+        .expect("write grant");
+}
+
+#[tokio::test]
+async fn describe_kinds_my_access_and_list_leases_tell_the_agent_about_itself() {
+    let fx = Fixture::new().await;
+    let client = fx.client().await;
+    let kinds = call(&client, "describe_kinds", json!({})).await;
+    assert_eq!(kinds.is_error, Some(false), "{kinds:?}");
+    assert_eq!(data(&kinds)["kinds"].as_array().map(Vec::len), Some(11));
+    assert!(data(&kinds)["rules"][0].is_string());
+    let access = call(&client, "my_access", json!({})).await;
+    assert_eq!(access.is_error, Some(false), "{access:?}");
+    let body = data(&access);
+    assert_eq!(body["workspaces"], json!(["shop-frontend"]));
+    assert_eq!(body["grants"][0]["mode"], "auto");
+    assert!(
+        body["grants"][0]["permissions"]
+            .as_array()
+            .is_some_and(|p| p.contains(&json!("find")) && !p.contains(&json!("write")))
+    );
+    assert!(!text(&access).contains(&fx.item.to_string()));
+    // Leases: none, then the lease of a read.
+    let none = call(&client, "list_leases", json!({})).await;
+    assert_eq!(data(&none)["leases"], json!([]));
+    let read = call(
+        &client,
+        "get_credential",
+        json!({"id": fx.item.to_string(), "purpose": purpose()}),
+    )
+    .await;
+    assert_eq!(read.is_error, Some(false), "{read:?}");
+    let leases = call(&client, "list_leases", json!({})).await;
+    assert_eq!(data(&leases)["leases"][0]["id"], data(&read)["lease"]["id"]);
+    assert_eq!(data(&leases)["leases"][0]["item_id"], fx.item.to_string());
+    assert!(!text(&leases).contains(PASSWORD));
+    // Scope and lock rules.
+    let narrow = Fixture::with_scopes(&[Scope::CatalogRead]).await;
+    let narrow_client = narrow.client().await;
+    for tool in ["describe_kinds", "my_access"] {
+        let denied = call(&narrow_client, tool, json!({})).await;
+        assert_eq!(error_code(&denied), "insufficient_scope", "{tool}");
+    }
+    assert_eq!(
+        error_code(&call(&narrow_client, "list_leases", json!({})).await),
+        "insufficient_scope"
+    );
+    narrow.stop().await;
+    fx.lock().await;
+    for tool in [
+        "describe_kinds",
+        "my_access",
+        "list_leases",
+        "list_credentials",
+    ] {
+        assert_eq!(
+            error_code(&call(&client, tool, json!({})).await),
+            "vault_locked",
+            "{tool}"
+        );
+    }
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn store_secret_refuses_a_web_login_for_a_database_and_names_the_kind() {
+    let fx = Fixture::new().await;
+    grant_write(&fx).await;
+    let client = fx.client().await;
+    let refused = call(
+        &client,
+        "store_secret",
+        json!({"kind": "web_login", "workspace": "shop-frontend", "title": "Shop - db",
+               "environment": "dev", "target": "postgres://u:canary-dbpw@db.example.test/shop",
+               "value": {"username": "canary-u", "password": "canary-p"}}),
+    )
+    .await;
+    assert_eq!(error_code(&refused), "validation_failed");
+    let all = text(&refused);
+    assert!(all.contains("database"), "{all}");
+    assert!(
+        !all.contains("canary") && !all.contains("db.example.test"),
+        "{all}"
+    );
+    // Workspace in any case and a category; the answer lists the item with the category.
+    let stored = call(
+        &client,
+        "store_secret",
+        json!({"kind": "database", "workspace": "SHOP-Frontend", "title": "Shop - production database",
+               "environment": "dev", "category": "Production data",
+               "target": "db.example.test:5432",
+               "value": {"url": "postgres://u:canary-dbpw@db.example.test/shop"}}),
+    )
+    .await;
+    assert_eq!(stored.is_error, Some(false), "{stored:?}");
+    assert_eq!(data(&stored)["item"]["category"], "Production data");
+    assert_eq!(data(&stored)["item"]["workspace"], "shop-frontend");
+    assert!(!text(&stored).contains("canary-dbpw"));
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn a_refused_store_says_the_same_for_no_grant_and_for_an_unknown_workspace() {
+    let fx = Fixture::new().await;
+    let client = fx.client().await;
+    let mut messages = Vec::new();
+    for workspace in ["shop-frontend", "no-such-workspace"] {
+        let refused = call(
+            &client,
+            "store_secret",
+            json!({"kind": "api_key", "workspace": workspace, "title": "New key",
+                   "environment": "staging", "value": "canary-key-1"}),
+        )
+        .await;
+        assert_eq!(error_code(&refused), "forbidden");
+        messages.push(data(&refused)["error"]["message"].clone());
+        assert!(!text(&refused).contains("canary-key-1"));
+    }
+    assert_eq!(messages[0], messages[1]);
+    assert_eq!(messages[0], WRITE_REFUSED);
+    // find_credentials: the same hint for an unknown and an uncovered workspace.
+    let hint = |app: &'static str| {
+        let client = &client;
+        async move {
+            let none = call(
+                client,
+                "find_credentials",
+                json!({"app": app, "purpose": purpose()}),
+            )
+            .await;
+            assert_eq!(error_code(&none), "no_match");
+            data(&none)["error"]["details"]["hints"].clone()
+        }
+    };
+    let unknown = hint("no-such-workspace").await;
+    assert_eq!(unknown["app_known"], false);
+    assert!(
+        unknown["hint"]
+            .as_str()
+            .is_some_and(|t| t.contains("my_access"))
+    );
+    assert_eq!(hint("Another-Unknown").await["hint"], unknown["hint"]);
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn list_update_and_delete_work_on_the_items_the_agent_created() {
+    let fx = Fixture::new().await;
+    grant_write(&fx).await;
+    let client = fx.client().await;
+    let stored = call(
+        &client,
+        "store_secret",
+        json!({"kind": "note", "workspace": "shop-frontend", "title": "Shop - ops note",
+               "environment": "dev", "category": "Ops", "tags": ["shop"], "value": "canary-note-1"}),
+    )
+    .await;
+    assert_eq!(stored.is_error, Some(false), "{stored:?}");
+    let id = data(&stored)["item"]["id"].as_str().expect("id").to_owned();
+    // list_credentials: filtered, and the agent-written fields are marked untrusted.
+    let listed = call(
+        &client,
+        "list_credentials",
+        json!({"workspace": "SHOP-FRONTEND", "category": "ops", "kind": "note", "tag": "shop", "q": "ops"}),
+    )
+    .await;
+    assert_eq!(listed.is_error, Some(false), "{listed:?}");
+    assert_eq!(data(&listed)["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(data(&listed)["items"][0]["id"], id);
+    assert!(data(&listed)["items"][0]["untrusted_fields"].is_array());
+    assert!(text(&listed).starts_with("UNTRUSTED:"));
+    let none = call(&client, "list_credentials", json!({"category": "nothing"})).await;
+    assert_eq!(data(&none)["items"], json!([]));
+    // update_credential: metadata and the secret.
+    let updated = call(
+        &client,
+        "update_credential",
+        json!({"id": id, "title": "Shop - ops note 2", "tags": ["shop", "ops"],
+               "kind": "note", "value": "canary-note-2"}),
+    )
+    .await;
+    assert_eq!(updated.is_error, Some(false), "{updated:?}");
+    assert_eq!(data(&updated)["item"]["title"], "Shop - ops note 2");
+    assert!(data(&updated)["item"]["untrusted_fields"].is_array());
+    assert!(!text(&updated).contains("canary-note"));
+    let back = call(
+        &client,
+        "get_credential",
+        json!({"id": id, "purpose": purpose()}),
+    )
+    .await;
+    assert_eq!(data(&back)["secret"]["text"], "canary-note-2");
+    // A value needs its kind.
+    let no_kind = call(
+        &client,
+        "update_credential",
+        json!({"id": id, "value": "canary-note-3"}),
+    )
+    .await;
+    assert_eq!(error_code(&no_kind), "validation_failed");
+    assert!(!text(&no_kind).contains("canary-note-3"));
+    // The item of a person: forbidden with the update message.
+    let foreign = call(
+        &client,
+        "update_credential",
+        json!({"id": fx.item.to_string(), "title": "Taken"}),
+    )
+    .await;
+    assert_eq!(error_code(&foreign), "forbidden");
+    assert!(
+        data(&foreign)["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("only items it created"))
+    );
+    let foreign_delete = call(
+        &client,
+        "delete_credential",
+        json!({"id": fx.item.to_string()}),
+    )
+    .await;
+    assert_eq!(error_code(&foreign_delete), "forbidden");
+    // delete_credential removes its own item.
+    let deleted = call(&client, "delete_credential", json!({"id": id})).await;
+    assert_eq!(deleted.is_error, Some(false), "{deleted:?}");
+    assert_eq!(data(&deleted), json!({"id": id, "deleted": true}));
+    let gone = call(&client, "delete_credential", json!({"id": id})).await;
+    assert_eq!(error_code(&gone), "not_found");
+    // Nothing secret reached the audit.
+    let rows = fx
+        .core
+        .audit_query(
+            &op_ctx(&fx.owner),
+            AuditQuery {
+                limit: 200,
+                ..AuditQuery::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(rows.iter().any(|r| r.event.event_type == "item.update"));
+    let dump =
+        serde_json::to_string(&rows.iter().map(|r| &r.event.details).collect::<Vec<_>>()).unwrap();
+    assert!(!dump.contains("canary-note"));
+    fx.stop().await;
+}
+
+#[tokio::test]
+async fn the_new_tools_reject_unknown_and_wrongly_typed_arguments() {
+    let fx = Fixture::new().await;
+    let client = fx.client().await;
+    for (tool, args) in [
+        ("describe_kinds", json!({"x": 1})),
+        ("my_access", json!({"x": 1})),
+        ("list_leases", json!({"x": 1})),
+        ("list_credentials", json!({"limit": "ten"})),
+        ("list_credentials", json!({"surprise": true})),
+        ("update_credential", json!({"title": "no id"})),
+        (
+            "update_credential",
+            json!({"id": fx.item.to_string(), "tags": "a"}),
+        ),
+        ("delete_credential", json!({"id": "not-a-uuid"})),
+    ] {
+        let result = call(&client, tool, args).await;
+        assert_eq!(error_code(&result), "invalid_request", "{tool}");
+    }
     fx.stop().await;
 }

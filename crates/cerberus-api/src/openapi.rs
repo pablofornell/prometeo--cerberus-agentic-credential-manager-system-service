@@ -47,7 +47,8 @@ impl Modify for BearerAuth {
     ),
     paths(
         routes::health, routes::status, routes::resolve, routes::catalog, routes::create_item,
-        routes::delete_item, routes::reveal, routes::totp, routes::ssh_prepare,
+        routes::delete_item, routes::update_item, routes::describe_kinds, routes::get_access,
+        routes::list_leases, routes::reveal, routes::totp, routes::ssh_prepare,
         routes::create_session, routes::create_request, routes::get_request,
         routes::request_events, routes::release_lease, crate::vaults::list_vaults
     ),

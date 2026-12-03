@@ -104,8 +104,8 @@ async fn every_route_works_through_the_typed_client() {
     let again = client
         .release_lease(LeaseId(revealed.lease.id))
         .await
-        .unwrap_err();
-    assert_eq!(again.code(), Some(ErrorCode::Conflict));
+        .unwrap();
+    assert_eq!(again.lease_id, revealed.lease.id);
 
     // create and delete
     let created = client

@@ -84,6 +84,14 @@ async fn on_state(app: &AppHandle<Wry>, state: &DesktopState, kind: VaultStateKi
 async fn on_lag(app: &AppHandle<Wry>, state: &DesktopState, core: &cerberus_core::VaultService) {
     if core.state() != VaultStateKind::Unlocked {
         state.clear_held();
+    } else {
+        // The UI loads its lists again: an item or agent event may be among the lost ones.
+        emit(
+            app,
+            &VaultStateChanged {
+                state: VaultState::Unlocked,
+            },
+        );
     }
     recount(app, state).await;
 }
