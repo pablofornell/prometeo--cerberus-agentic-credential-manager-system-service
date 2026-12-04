@@ -5,9 +5,10 @@
 
 use std::net::SocketAddr;
 
-use cerberus_api::tls::leaf_names;
+use cerberus_api::tls::{leaf_issued_by, leaf_names};
 use cerberus_api::{ApiConfig, AppState, ServerError, TlsPaths};
 use cerberus_core::VaultService;
+use cerberus_types::VaultStateKind;
 use x509_parser::prelude::{FromDer, X509Certificate};
 
 use crate::dto::NetworkView;
@@ -23,6 +24,9 @@ impl DesktopState {
     /// `network_status` and logged; the app keeps running without the server.
     pub(crate) async fn start_server_if_ready(&self, core: &VaultService) {
         if !self.tls_paths().leaf_cert_der.exists() {
+            return;
+        }
+        if !self.leaf_of_this_vault(core).await {
             return;
         }
         let mut services = self.inner.services.lock().await;
@@ -41,6 +45,55 @@ impl DesktopState {
                 *self.listen_error() = Some(error.to_string());
             }
         }
+    }
+
+    /// True when the leaf file was issued by the CA of this vault. A leaf of another CA (left in the data folder by an
+    /// older vault, a restore or a copy) is never served: an agent with the CA file and pin of this vault would get
+    /// `UnknownIssuer`. While unlocked it is made again here; while locked the server waits for the first unlock
+    /// (`after_unlock` makes it), and `network_status` says why it does not run. Same rule as `cerberusd`.
+    async fn leaf_of_this_vault(&self, core: &VaultService) -> bool {
+        let tls = self.tls_paths();
+        let Ok(ca) = core.tls_ca_cert().await else {
+            // The CA certificate is public and readable while sealed; without it the vault cannot be used anyway.
+            return true;
+        };
+        if leaf_issued_by(&tls, &ca) {
+            return true;
+        }
+        tracing::warn!("the TLS leaf in the data folder is not from the CA of this vault");
+        let reason = if core.state() == VaultStateKind::Unlocked {
+            match self.renew_leaf(core).await {
+                Ok(()) if leaf_issued_by(&tls, &ca) => return true,
+                Ok(()) => "a new TLS certificate was made but it is not from the CA of this vault"
+                    .to_owned(),
+                Err(error) => {
+                    tracing::error!(%error, "could not make the TLS leaf certificate");
+                    format!("could not make a new TLS certificate for this vault: {error}")
+                }
+            }
+        } else {
+            "the TLS certificate in the data folder is from another vault; unlock the vault to make a new one".to_owned()
+        };
+        *self.listen_error() = Some(reason);
+        false
+    }
+
+    /// Makes the leaf (and the CA file next to it) again when it is missing, near its end, or not from the CA of this
+    /// vault. Needs the CA key, so it fails while locked.
+    async fn renew_leaf(&self, core: &VaultService) -> Result<(), String> {
+        let material = core.tls_ca_material().await.map_err(|e| e.to_string())?;
+        let tls = self.tls_paths();
+        cerberus_api::LocalCa::from_parts(&material.cert_der, &material.key_der)
+            .and_then(|ca| {
+                cerberus_api::tls::renew_leaf_if_needed(
+                    &ca,
+                    &tls,
+                    &leaf_names(&material.host_names),
+                    core.clock().now(),
+                )
+            })
+            .map(drop)
+            .map_err(|e| e.to_string())
     }
 
     fn listen_error(&self) -> std::sync::MutexGuard<'_, Option<String>> {
@@ -120,34 +173,27 @@ impl DesktopState {
     }
 
     /// After an unlock the CA key and the owner host names are readable. Makes the leaf when it is
-    /// missing (after a restore), then starts the server, or restarts it when the host names changed
-    /// (the renewal task renews the leaf itself, but the `Host` allow list is fixed at start).
-    pub(crate) async fn after_unlock(&self) {
+    /// missing (after a restore) or from the CA of another vault, then starts the server, or restarts
+    /// it when the host names changed (the renewal task renews the leaf itself, but the `Host` allow
+    /// list is fixed at start).
+    /// The event pump of the app calls it on each `Unlocked` state; it is public so tests without a window can too.
+    pub async fn after_unlock(&self) {
         let Ok(core) = self.core() else { return };
         let Ok(material) = core.tls_ca_material().await else {
             return;
         };
         let tls = self.tls_paths();
-        if !tls.leaf_cert_der.exists() {
-            let made = cerberus_api::LocalCa::from_parts(&material.cert_der, &material.key_der)
-                .and_then(|ca| {
-                    cerberus_api::tls::renew_leaf_if_needed(
-                        &ca,
-                        &tls,
-                        &leaf_names(&material.host_names),
-                        core.clock().now(),
-                    )
-                });
-            if let Err(error) = made {
-                tracing::error!(%error, "could not make the TLS leaf certificate");
-                return;
-            }
+        // A new leaf file is read only at start: a running server is started again so that it serves the new one.
+        let remade = !tls.leaf_cert_der.exists() || !leaf_issued_by(&tls, &material.cert_der);
+        if remade && let Err(error) = self.renew_leaf(&core).await {
+            tracing::error!(%error, "could not make the TLS leaf certificate");
+            return;
         }
         let running = {
             let mut services = self.inner.services.lock().await;
             let changed = services.extra_names != material.host_names;
             services.extra_names = material.host_names;
-            services.server.is_some() && !changed
+            services.server.is_some() && !changed && !remade
         };
         if !running {
             self.stop_server().await;
@@ -197,6 +243,7 @@ impl DesktopState {
             error: self.listen_error().clone(),
             pin: export.pin,
             ca_fingerprint: export.cert_sha256_hex,
+            ca_name: export.name,
             leaf_not_after,
             mtls_required: prefs.is_lan(),
             custom_cert: active.custom,

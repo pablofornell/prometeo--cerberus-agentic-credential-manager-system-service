@@ -31,7 +31,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{ClientConfig, Trust, parse_base_url};
 use crate::error::ClientError;
-use crate::tls::{client_config, is_pin_mismatch, leaf_pin_config};
+use crate::tls::{client_config, is_pin_mismatch, leaf_pin_config, unknown_ca};
 
 /// Time limit of the TCP connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -508,6 +508,13 @@ fn map_handshake_error(error: &std::io::Error) -> ClientError {
     let rustls_error = error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<rustls::Error>());
+    if let Some(ca) = rustls_error.and_then(unknown_ca) {
+        return ClientError::Tls(format!(
+            "the server certificate was issued by a CA that is not in the saved CA file: {ca}. Compare that pin \
+             with the pin that Cerberus shows. {}",
+            crate::error::OLD_CA_HINT
+        ));
+    }
     match rustls_error {
         Some(e) if is_pin_mismatch(e) => ClientError::PinMismatch,
         Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)) => {

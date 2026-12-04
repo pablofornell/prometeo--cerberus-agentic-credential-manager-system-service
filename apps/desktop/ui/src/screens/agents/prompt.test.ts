@@ -21,6 +21,18 @@ describe("agent setup prompt text", () => {
     expect(text).toContain('"Save CA file" again');
   });
 
+  it("names the CA, says how the pin is computed, and only when the name is known", () => {
+    const named = buildAgentPrompt("claude-code", { ...facts, caName: "Cerberus Local CA 9037fcb1" });
+    expect(named).toContain("- CA: Cerberus Local CA 9037fcb1");
+    expect(named).toContain("DER SubjectPublicKeyInfo; not of the whole certificate");
+    expect(buildAgentPrompt("claude-code", facts)).not.toContain("- CA: ");
+  });
+
+  it("says to replace an old cerberus entry instead of keeping it", () => {
+    expect(buildAgentPrompt("claude-code", facts)).toContain("replace that entry completely");
+    expect(buildAgentPrompt("mcp", facts)).toContain("replace it completely");
+  });
+
   it("explains that the agent ID names the token file and that the key ID is another identifier", () => {
     const text = buildAgentPrompt("mcp", facts);
     expect(text).toContain("The agent ID names the token file (token-<agent ID>)");

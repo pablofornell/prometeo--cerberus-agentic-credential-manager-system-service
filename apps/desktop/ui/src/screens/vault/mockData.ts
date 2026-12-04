@@ -25,8 +25,10 @@ interface StoredItem {
 }
 
 export interface VaultMockOptions {
-  /** `empty` has no items and no workspace. `error` fails `item_list`. `slow` never answers `item_list`. */
-  mode?: "normal" | "empty" | "error" | "slow";
+  /** `empty` has no items and no workspace. `no-items` has the workspaces but no item. `error` fails `item_list`. `slow` never answers `item_list`. */
+  mode?: "normal" | "empty" | "no-items" | "error" | "slow";
+  /** IDs of workspaces that one fake grant names (`grant_list`). */
+  grantWorkspaces?: string[];
   /** Seconds a session item has left at the start. */
   now?: () => number;
   /** `missing`: `rustdesk_status` finds no RustDesk client and `rustdesk_connect` fails. */
@@ -44,6 +46,9 @@ export interface VaultMock {
     created: ItemInput[];
     updated: { item: string; input: ItemInput }[];
     deleted: string[];
+    /** `workspace_put` calls with an ID, and the IDs `workspace_delete` removed. */
+    workspaceSaved: { workspace: string; input: { slug: string; name: string; description: string; aliases: string[] } }[];
+    workspaceDeleted: string[];
     connected: { item: string; copyPassword: boolean }[];
   };
 }
@@ -108,14 +113,14 @@ function validate(input: ItemInput): { field: string; problem: string }[] {
 export function createVaultMock(options: VaultMockOptions = {}): VaultMock {
   const mode = options.mode ?? "normal";
   const now = options.now ?? (() => Date.now());
-  const calls: VaultMock["calls"] = { revealed: [], copied: [], created: [], updated: [], deleted: [], connected: [] };
+  const calls: VaultMock["calls"] = { revealed: [], copied: [], created: [], updated: [], deleted: [], workspaceSaved: [], workspaceDeleted: [], connected: [] };
   const rustdesk = options.rustdesk ?? "found";
   const drafts = new Map<string, SshKeyDraft>();
   let counter = 100;
 
   const workspaces: Omit<WorkspaceView, "item_count">[] = mode === "empty" ? [] : fixtureWorkspaces().map(({ id, slug, name, description, aliases }) => ({ id, slug, name, description, aliases }));
   const store = new Map<string, StoredItem>();
-  if (mode !== "empty") {
+  if (mode === "normal" || mode === "error" || mode === "slow") {
     const start = now();
     for (const fixture of fixtureItems(start)) {
       const summary = fixture.id === "it-laptop" && options.laptopCustom ? { ...fixture, custom: options.laptopCustom } : fixture;
@@ -193,11 +198,45 @@ export function createVaultMock(options: VaultMockOptions = {}): VaultMock {
     workspace_list: () => workspaces.map((w) => ({ ...w, item_count: [...store.values()].filter((s) => s.summary.workspace === w.slug).length })),
     workspace_put: (args) => {
       const input = args?.input as { slug: string; name: string; description: string; aliases: string[] };
+      const existing = typeof args?.workspace === "string" ? workspaces.find((w) => w.id === args.workspace) : undefined;
+      if (existing) {
+        // Like the core: a slug of another workspace is a conflict with no field. The items follow the new slug.
+        if (workspaces.some((w) => w.slug === input.slug && w.id !== existing.id)) throw mockError("conflict", "conflict");
+        for (const s of store.values()) if (s.summary.workspace === existing.slug) s.summary = { ...s.summary, workspace: input.slug };
+        Object.assign(existing, input);
+        calls.workspaceSaved.push({ workspace: existing.id, input });
+        return { ...existing, item_count: [...store.values()].filter((s) => s.summary.workspace === existing.slug).length };
+      }
       if (workspaces.some((w) => w.slug === input.slug)) throw mockError("conflict", "slug in use", { fields: [{ field: "slug", problem: "is already used" }] });
       const ws = { id: `ws-${input.slug}`, ...input };
       workspaces.push(ws);
       return { ...ws, item_count: 0 };
     },
+    workspace_delete: (args) => {
+      const ws = workspaces.find((w) => w.id === args?.workspace);
+      if (!ws) throw mockError("not_found", "not found");
+      // The core refuses a workspace that still holds items.
+      if ([...store.values()].some((s) => s.summary.workspace === ws.slug)) throw mockError("conflict", "conflict");
+      calls.workspaceDeleted.push(ws.id);
+      workspaces.splice(workspaces.indexOf(ws), 1);
+      return null;
+    },
+    grant_list: () =>
+      options.grantWorkspaces
+        ? [
+            {
+              id: "gr-1",
+              agent_id: "ag-1",
+              selector: { workspace_ids: options.grantWorkspaces, environments: [], categories: [], tags: [], kinds: [], role_labels: [], item_ids: [] },
+              permissions: ["read"],
+              mode: "auto",
+              conditions: { time_window: null, max_reads_per_hour: null, expires_at: null, reason_required: false },
+              allow_prod_auto: false,
+              created_at: iso(now()),
+              updated_at: iso(now()),
+            },
+          ]
+        : [],
     item_list: async (args) => {
       if (mode === "error") throw mockError("internal", "the search index did not answer");
       if (mode === "slow") await new Promise<never>(() => undefined);

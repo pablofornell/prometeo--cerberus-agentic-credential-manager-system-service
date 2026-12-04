@@ -21,6 +21,11 @@ pub struct NetworkView {
     pub pin: String,
     /// SHA-256 of the top certificate of the active chain (the local CA, or the custom chain), in hex.
     pub ca_fingerprint: String,
+    /// The name (common name) of the top certificate of the active chain, for example
+    /// `Cerberus Local CA 9037fcb1`. A client that fails the handshake names the CA it was given, so a
+    /// person can see which CA a CA file, a pin and a server belong to.
+    #[serde(default)]
+    pub ca_name: String,
     /// End of validity of the served leaf certificate (the custom one when `custom_cert` is true).
     pub leaf_not_after: Option<String>,
     /// True when the owner custom certificate is in use instead of the local CA.

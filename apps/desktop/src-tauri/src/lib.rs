@@ -130,6 +130,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::tls_load_custom,
             commands::tls_use_local_ca,
             commands::backup_create,
+            commands::vault_folder_open,
             commands::backup_restore,
             commands::csv_preview,
             commands::csv_import,

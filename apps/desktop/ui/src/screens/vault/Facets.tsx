@@ -1,6 +1,6 @@
 import type { WorkspaceView } from "../../bindings";
 import { useScreenT } from "../../i18n";
-import { Icon, IconButton } from "../../ui";
+import { Icon, IconButton, useContextMenu, type MenuEntry } from "../../ui";
 import type { Facet, Filters } from "./filters";
 import { categoryIcon } from "./kinds";
 import { messages } from "./messages";
@@ -16,11 +16,14 @@ interface Props {
   /** Only operators and owners can add a workspace. */
   canAddWorkspace: boolean;
   onAddWorkspace: () => void;
+  /** The context menu entries of one workspace (rename, delete). `undefined` for a role that cannot change workspaces. */
+  workspaceMenu?: (workspace: WorkspaceView) => MenuEntry[];
 }
 
 /** The left column: workspaces and categories are single choice, tags too. A pressed button is the choice. */
-export function Facets({ workspaces, totalItems, workspaceCount, categories, tags, filters, onChange, canAddWorkspace, onAddWorkspace }: Props) {
+export function Facets({ workspaces, totalItems, workspaceCount, categories, tags, filters, onChange, canAddWorkspace, onAddWorkspace, workspaceMenu }: Props) {
   const tr = useScreenT(messages);
+  const menu = useContextMenu();
   return (
     <nav className="vb-facets" aria-label={tr("filters.aria")}>
       <div>
@@ -38,7 +41,12 @@ export function Facets({ workspaces, totalItems, workspaceCount, categories, tag
           </li>
           {workspaces.map((ws) => (
             <li key={ws.id}>
-              <button type="button" aria-pressed={filters.workspace === ws.slug} onClick={() => onChange({ workspace: filters.workspace === ws.slug ? null : ws.slug })}>
+              <button
+                type="button"
+                aria-pressed={filters.workspace === ws.slug}
+                onClick={() => onChange({ workspace: filters.workspace === ws.slug ? null : ws.slug })}
+                {...(workspaceMenu ? menu.targetProps(() => workspaceMenu(ws), tr("ws.actions.aria", { slug: ws.slug })) : {})}
+              >
                 <Icon name="layers" />
                 {ws.slug}
                 <span className="n">{workspaceCount.get(ws.slug) ?? 0}</span>

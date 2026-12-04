@@ -20,25 +20,32 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   /** Called with the new workspace after `workspace_put` worked. */
   onCreated?: (workspace: WorkspaceView) => void;
+  /** Renames this workspace (`workspace_put` with its ID) instead of creating one. Mount the dialog with a `key` of its ID. */
+  workspace?: WorkspaceView;
+  /** Rename only: called with the saved workspace, and the slug it had. */
+  onRenamed?: (workspace: WorkspaceView, oldSlug: string) => void;
 }
 
-/** Creates a workspace (`workspace_put` with no ID). Used by the vault sidebar and by the item editor. */
-export function WorkspaceDialog({ open, onOpenChange, onCreated }: Props) {
+/**
+ * Creates a workspace (`workspace_put` with no ID), or renames one when `workspace` is set. Used by the vault sidebar, the
+ * workspace actions and the item editor. The slug rules are the core's: 1..64 of a-z, 0-9 and hyphens.
+ */
+export function WorkspaceDialog({ open, onOpenChange, onCreated, workspace, onRenamed }: Props) {
   const tr = useScreenT(messages);
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(workspace?.name ?? "");
+  const [slug, setSlug] = useState(workspace?.slug ?? "");
+  const [slugTouched, setSlugTouched] = useState(workspace !== undefined);
+  const [description, setDescription] = useState(workspace?.description ?? "");
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
   const reset = () => {
-    setName("");
-    setSlug("");
-    setSlugTouched(false);
-    setDescription("");
+    setName(workspace?.name ?? "");
+    setSlug(workspace?.slug ?? "");
+    setSlugTouched(workspace !== undefined);
+    setDescription(workspace?.description ?? "");
     setProblems({});
   };
 
@@ -51,17 +58,27 @@ export function WorkspaceDialog({ open, onOpenChange, onCreated }: Props) {
     if (Object.keys(next).length > 0) return;
     setBusy(true);
     try {
-      const created = await ipc.workspacePut(null, { slug, name: name.trim(), description: description.trim(), aliases: [] });
+      const input = { slug, name: name.trim(), description: description.trim(), aliases: workspace?.aliases ?? [] };
+      const saved = await ipc.workspacePut(workspace?.id ?? null, input);
       invalidateItems(queryClient);
-      toast.push({ tone: "success", title: tr("ws.done", { name: created.name }) });
-      reset();
-      onOpenChange(false);
-      onCreated?.(created);
+      if (workspace) {
+        toast.push({ tone: "success", title: tr("ws.rename.done", { name: saved.name }) });
+        onOpenChange(false);
+        onRenamed?.(saved, workspace.slug);
+      } else {
+        toast.push({ tone: "success", title: tr("ws.done", { name: saved.name }) });
+        reset();
+        onOpenChange(false);
+        onCreated?.(saved);
+      }
     } catch (error) {
       if (isIpcFailure(error) && error.error.fields.length > 0) {
         setProblems(Object.fromEntries(error.error.fields.map((f) => [f.field, f.problem])));
+      } else if (isIpcFailure(error) && error.error.code === "conflict") {
+        // The slug, or an alias, belongs to another workspace.
+        setProblems({ slug: tr("ws.slugTaken") });
       } else {
-        toast.push({ tone: "error", title: tr("ws.fail"), detail: isIpcFailure(error) ? errorText(error.error) : undefined });
+        toast.push({ tone: "error", title: tr(workspace ? "ws.rename.fail" : "ws.fail"), detail: isIpcFailure(error) ? errorText(error.error) : undefined });
       }
     } finally {
       setBusy(false);
@@ -75,13 +92,13 @@ export function WorkspaceDialog({ open, onOpenChange, onCreated }: Props) {
         if (!next) reset();
         onOpenChange(next);
       }}
-      title={tr("ws.title")}
-      description={tr("ws.body")}
+      title={tr(workspace ? "ws.rename.title" : "ws.title")}
+      description={tr(workspace ? "ws.rename.body" : "ws.body")}
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>{t("dialog.cancel")}</Button>
           <Button variant="primary" type="submit" form="vb-ws-form" loading={busy}>
-            {tr("ws.save")}
+            {tr(workspace ? "ws.rename.save" : "ws.save")}
           </Button>
         </>
       }
@@ -100,7 +117,7 @@ export function WorkspaceDialog({ open, onOpenChange, onCreated }: Props) {
             />
           )}
         </Field>
-        <Field label={tr("ws.slug")} hint={tr("ws.slugHint")} problem={problems.slug}>
+        <Field label={tr("ws.slug")} hint={workspace && slug !== workspace.slug ? tr("ws.rename.slugChanged", { slug: workspace.slug }) : tr("ws.slugHint")} problem={problems.slug}>
           {(p) => (
             <Input
               {...p}

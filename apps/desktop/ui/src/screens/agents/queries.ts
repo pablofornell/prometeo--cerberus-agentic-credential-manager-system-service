@@ -21,7 +21,12 @@ export const useAgentFiles = (enabled = true) => useIpcQuery(["agent-files"], ()
 
 export interface ConnectionFacts {
   /** What the prompt needs: the address and the CA pin of the server an agent connects to. */
-  facts: { url: string; pin: string; vault?: string | null; files?: AgentFilesView_Serialize | null } | null;
+  facts: { url: string; pin: string; caName?: string | null; vault?: string | null; files?: AgentFilesView_Serialize | null } | null;
+  /**
+   * Set when the server of this desktop does not run (another program may hold the port): an agent then reaches
+   * another server, or none, and the CA file and pin of this vault do not fit it. The reason, maybe empty.
+   */
+  serverDown: string | null;
   pending: boolean;
   error: unknown;
   retry: () => void;
@@ -42,13 +47,15 @@ export function useConnectionFacts(enabled = true): ConnectionFacts {
     const profile = overview.data?.profiles.find((p) => p.id === remote.profile_id);
     return {
       facts: profile ? { url: profile.url, pin: profile.ca_pin, vault: profile.vault, files } : null,
+      serverDown: null,
       pending: overview.isPending || agentFiles.isLoading,
       error: overview.error,
       retry: () => void overview.refetch(),
     };
   }
   return {
-    facts: network.data ? { url: serverUrl(network.data), pin: network.data.pin, files } : null,
+    facts: network.data ? { url: serverUrl(network.data), pin: network.data.pin, caName: network.data.ca_name || null, files } : null,
+    serverDown: network.data && !network.data.listening ? (network.data.error ?? "") : null,
     pending: network.isPending || agentFiles.isLoading,
     error: network.error,
     retry: () => void network.refetch(),

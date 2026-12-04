@@ -1516,7 +1516,7 @@ before any network call (DEC-RM-11). The list is `cerberus_admin::remote::REMOTE
 | `operator_set_role` | `{ id, role } → ()` | main | owner | local |
 | `workspace_list` | `() → Vec<WorkspaceView>` | main | viewer | session |
 | `workspace_put` | `{ id?, input: WorkspaceInput } → WorkspaceView` | main | operator | session |
-| `workspace_delete` | `{ id } → ()` (409 if not empty) | main | operator | local |
+| `workspace_delete` | `{ id } → ()` (409 if not empty) | main | operator | session |
 | `item_list` | `{ filter: ItemFilter } → Vec<ItemSummaryView>` (has `custom: Map<string,string>`, metadata only, DEC-INT10-7) | main | viewer | session |
 | `item_get` | `{ id } → ItemDetail` | main | viewer | session |
 | `item_create` | `{ input: ItemInput } → ItemDetail` | main | operator | session |

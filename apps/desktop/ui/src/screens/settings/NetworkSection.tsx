@@ -94,7 +94,20 @@ export function NetworkSection({ can }: { can: Can }) {
             </Button>
           </div>
         </Setting>
-        <Setting label={t("pin.label")} description={<span className="fp">{n.pin}</span>}>
+        <Setting
+          label={t("pin.label")}
+          description={
+            <>
+              <span className="fp">{n.pin}</span>
+              {n.ca_name ? (
+                <>
+                  <br />
+                  {t("pin.of", { name: n.ca_name })}
+                </>
+              ) : null}
+            </>
+          }
+        >
           <Button size="sm" icon="copy" onClick={() => void copyPin(n.pin)}>
             {t("pin.copy")}
           </Button>

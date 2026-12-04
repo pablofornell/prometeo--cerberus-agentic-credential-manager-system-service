@@ -11,7 +11,9 @@ use cerberus_core::{
 };
 use cerberus_crypto::{KdfParams, SecretBytes, SecretString};
 use cerberus_store::{OpenOptions, Store};
-use cerberus_types::{AgentId, ItemId, ManualClock, OperatorRole, RequestId, VaultId, t0};
+use cerberus_types::{
+    AgentId, ItemId, ManualClock, OperatorRole, RequestId, VaultId, WorkspaceId, t0,
+};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -104,6 +106,7 @@ fn sample(command: &str) -> Value {
             "workspace": null,
             "input": { "slug": "shop", "name": "Shop", "description": "", "aliases": [] },
         }),
+        "workspace_delete" => json!({ "workspace": WorkspaceId::generate().to_string() }),
         "item_list" => json!({
             "filter": { "workspace_id": null, "environment": null, "kind": null, "tag": null, "q": null },
         }),
@@ -344,6 +347,51 @@ async fn items_round_trip_through_dispatch() {
     );
     let gone = call(&f, "item_get", &json!({ "item": item })).await;
     assert_eq!(code(gone), "not_found");
+}
+
+#[tokio::test]
+async fn a_workspace_is_renamed_and_deleted_only_when_empty() {
+    let f = fixture().await;
+    let workspace = call(&f, "workspace_put", &sample("workspace_put"))
+        .await
+        .unwrap();
+    let ws = workspace["id"].as_str().unwrap().to_owned();
+    let mut input = sample("workspace_put");
+    input["workspace"] = json!(ws);
+    input["input"]["slug"] = json!("shop-web");
+    input["input"]["name"] = json!("Shop web");
+    let renamed = call(&f, "workspace_put", &input).await.unwrap();
+    assert_eq!(renamed["id"], json!(ws));
+    assert_eq!(renamed["slug"], "shop-web");
+    let created = call(
+        &f,
+        "item_create",
+        &json!({ "input": note_input(&ws, "text") }),
+    )
+    .await
+    .unwrap();
+    let item = created["summary"]["id"].as_str().unwrap().to_owned();
+
+    let delete = json!({ "workspace": ws });
+    assert_eq!(
+        code(call(&f, "workspace_delete", &json!({ "workspace": "nope" })).await),
+        "validation_failed"
+    );
+    assert_eq!(
+        code(call(&f, "workspace_delete", &delete).await),
+        "conflict",
+        "a workspace with items stays"
+    );
+    call(&f, "item_delete", &json!({ "item": item }))
+        .await
+        .unwrap();
+    assert_eq!(code(call(&f, "workspace_delete", &delete).await), "ok");
+    assert_eq!(
+        code(call(&f, "workspace_delete", &delete).await),
+        "not_found"
+    );
+    let list = call(&f, "workspace_list", &json!({})).await.unwrap();
+    assert!(list.as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

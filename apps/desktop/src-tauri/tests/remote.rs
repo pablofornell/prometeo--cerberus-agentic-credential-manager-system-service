@@ -156,7 +156,7 @@ async fn bundle_import_and_the_mode_switch_in_local_mode() {
     assert_eq!(overview.mode, BackendMode::Local);
     assert_eq!(overview.active, None);
     assert!(overview.profiles.is_empty(), "staged, not stored");
-    assert_eq!(overview.remote_commands.len(), 25);
+    assert_eq!(overview.remote_commands.len(), 26);
 
     // An unlocked local vault: the switch is refused until it is locked.
     state
@@ -858,6 +858,14 @@ async fn the_generated_command_arms_forward_check_the_label_and_refuse_local_onl
         .await
         .expect("workspace_put");
     assert_eq!(workspace.slug, "ops");
+    // The new workspace is empty, so the server deletes it; a bad ID is refused by the server.
+    Dispatch::workspace_delete(&state, MAIN, workspace.id.clone())
+        .await
+        .expect("workspace_delete");
+    assert_eq!(
+        code(Dispatch::workspace_delete(&state, MAIN, "not-an-id".to_owned()).await),
+        "validation_failed"
+    );
     let grants = Dispatch::grant_list(&state, MAIN, None)
         .await
         .expect("grant_list");

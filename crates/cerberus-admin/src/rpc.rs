@@ -67,6 +67,7 @@ rpc_args! {
     ui_activity => UiActivityArgs {},
     workspace_list => WorkspaceListArgs {},
     workspace_put => WorkspacePutArgs { workspace: Option<String>, input: WorkspaceInputView },
+    workspace_delete => WorkspaceDeleteArgs { workspace: String },
     item_list => ItemListArgs { filter: ItemFilterView },
     item_get => ItemGetArgs { item: String },
     item_create => ItemCreateArgs { input: ItemInputView },
@@ -242,6 +243,10 @@ async fn session(
         "workspace_put" => {
             let WorkspacePutArgs { workspace, input } = from_body(body)?;
             to_body(&handlers::workspace_put(core, ctx, workspace, input).await?)
+        }
+        "workspace_delete" => {
+            let WorkspaceDeleteArgs { workspace } = from_body(body)?;
+            to_body(&handlers::workspace_delete(core, ctx, workspace).await?)
         }
         "item_list" => {
             let ItemListArgs { filter } = from_body(body)?;

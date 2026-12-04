@@ -312,3 +312,86 @@ describe("vault item context menu", () => {
     expect(menuItems()).toEqual(["Open details"]);
   });
 });
+
+describe("workspace rename and delete", () => {
+  const facet = (slug: string) => screen.findByRole("button", { name: new RegExp(`^${slug}`) });
+
+  it("renames a workspace from the list actions and the filter follows the new slug", async () => {
+    const { fake } = open();
+    await userEvent.click(await facet("billing-api"));
+    await userEvent.click(screen.getByRole("button", { name: "Rename billing-api" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename workspace" });
+    expect(within(dialog).getByLabelText("Display name")).toHaveValue("Billing API");
+    expect(within(dialog).getByLabelText("Slug")).toHaveValue("billing-api");
+    await userEvent.clear(within(dialog).getByLabelText("Slug"));
+    await userEvent.type(within(dialog).getByLabelText("Slug"), "billing-v2");
+    expect(within(dialog).getByText(/Agents that ask for billing-api will no longer find/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(fake.calls.workspaceSaved).toHaveLength(1));
+    expect(fake.calls.workspaceSaved[0]).toEqual({ workspace: "ws-billing", input: { slug: "billing-v2", name: "Billing API", description: "Invoices", aliases: [] } });
+    expect(await screen.findByText("2 items in billing-v2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^billing-v2/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /^billing-api/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the slug rules and shows a slug that another workspace uses", async () => {
+    const { fake } = open();
+    await userEvent.click(await facet("billing-api"));
+    await userEvent.click(screen.getByRole("button", { name: "Rename billing-api" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename workspace" });
+    await userEvent.clear(within(dialog).getByLabelText("Slug"));
+    await userEvent.type(within(dialog).getByLabelText("Slug"), "Bad Slug");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByText("Use lowercase letters, digits and hyphens.")).toBeInTheDocument();
+    await userEvent.clear(within(dialog).getByLabelText("Slug"));
+    await userEvent.type(within(dialog).getByLabelText("Slug"), "shop-frontend");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByText("Another workspace already uses this slug or one of its aliases.")).toBeInTheDocument();
+    expect(fake.calls.workspaceSaved).toEqual([]);
+  });
+
+  it("explains that a workspace with items cannot be deleted and offers no delete", async () => {
+    const { fake } = open();
+    await userEvent.click(await facet("billing-api"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete billing-api" }));
+    const dialog = await screen.findByRole("dialog", { name: "billing-api still has items" });
+    expect(within(dialog).getByText(/It has 2 items\./)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Delete workspace" })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(fake.calls.workspaceDeleted).toEqual([]);
+  });
+
+  it("deletes an empty workspace after a confirm, from the context menu, and says how many grants name it", async () => {
+    const { fake, container } = open({ mode: "no-items", grantWorkspaces: ["ws-infra"] });
+    expect(await screen.findByRole("heading", { name: "No items in this vault" })).toBeInTheDocument();
+    expect(await facet("build-infra")).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+    fireEvent.contextMenu(await facet("build-infra"), { clientX: 20, clientY: 90 });
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete workspace build-infra?" });
+    expect(await within(dialog).findByText(/1 grant names it\./)).toBeInTheDocument();
+    expect(fake.calls.workspaceDeleted).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
+    await waitFor(() => expect(fake.calls.workspaceDeleted).toEqual(["ws-infra"]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^build-infra/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /^billing-api/ })).toBeInTheDocument();
+  });
+
+  it("the delete of the filtered workspace clears the filter", async () => {
+    open({ mode: "no-items" });
+    await userEvent.click(await facet("shop-frontend"));
+    expect(screen.getByText("0 items in shop-frontend")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete shop-frontend" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete workspace" }));
+    expect(await screen.findByText("0 items in all workspaces")).toBeInTheDocument();
+  });
+
+  it("viewer: no rename, no delete, no workspace menu", async () => {
+    open({ role: "viewer" });
+    await userEvent.click(await facet("billing-api"));
+    expect(screen.queryByRole("button", { name: "Rename billing-api" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete billing-api" })).not.toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^billing-api/ }), { clientX: 20, clientY: 90 });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+});

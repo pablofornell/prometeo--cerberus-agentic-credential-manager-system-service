@@ -53,6 +53,25 @@ inside). Fix it by saving the CA file again (Agents, **Save CA file**) and repla
 (`CERBERUS_CA_PIN`, the `.mcp.json` of each project) with the pin that the app shows now. The setup prompt that you copy from
 the app always holds the current pin.
 
+**How the pin is computed.** `CERBERUS_CA_PIN` is `sha256/` followed by the base64 of the SHA-256 of the CA public key: the
+DER `SubjectPublicKeyInfo` of the CA certificate, not the whole certificate and not the bare key bytes. (On Windows,
+`X509Certificate2.GetPublicKey()` gives the bare key, so its hash is never the pin.) The pin is of the CA that the app
+shows, the same CA that **Save CA file** writes. To check a `ca.pem` by hand:
+
+```sh
+openssl x509 -in ca.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64
+```
+
+The app shows the name of the CA next to the pin (Settings, Network, and the integration guide), for example
+`Cerberus Local CA 9037fcb1`: the last part is the start of the vault ID. When a handshake fails with `UnknownIssuer`, the
+client gives the pin of the CA that the server sent, and the name that CA claims (cleaned and cut short: the server is not
+trusted at that point, so only the pin is evidence). If that pin is not the one the app shows, another server answers on
+the address (for example a second Cerberus with another data folder that holds the port), or the server of the app does not
+run: the Agents screen then says so above the setup prompt.
+
+**An old `cerberus` entry.** When `.mcp.json` already has a `cerberus` entry, replace it completely. An entry from an
+earlier setup can name the token file of another agent (`token-<other agent ID>`) or an old pin.
+
 ## What the shim reads
 
 | Variable | Meaning |

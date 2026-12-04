@@ -51,6 +51,7 @@ export const handlers: MockHandlers = {
     return network;
   },
   backup_create: () => null,
+  vault_folder_open: () => null,
   backup_restore: (args, ctl) => {
     const unlock = arg<{ kind: string; recovery_key?: string }>(args, "unlock");
     if (unlock.kind === "recovery" && !String(unlock.recovery_key).includes("DEMO")) throw mockError("bad_credentials", "that does not open the backup");

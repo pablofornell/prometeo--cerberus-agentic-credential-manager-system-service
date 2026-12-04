@@ -527,6 +527,42 @@ describe("settings", () => {
     expect(await screen.findByText("Backup saved")).toBeInTheDocument();
   });
 
+  it("shows the folder of the vault as text and opens it with no path from the screen", async () => {
+    const user = userEvent.setup();
+    const { calls } = renderSettings({ spy: ["vault_folder_open"] });
+    await ready();
+    const backup = section("Backup and restore");
+    expect(await within(backup).findByText("/home/demo/.local/share/cerberus")).toBeInTheDocument();
+    await user.click(within(backup).getByRole("button", { name: "Open folder" }));
+    await waitFor(() => expect(calls.vault_folder_open).toEqual([{}]));
+  });
+
+  it("lets a viewer open the folder of the vault", async () => {
+    const user = userEvent.setup();
+    const { calls } = renderSettings({ role: "viewer", spy: ["vault_folder_open"] });
+    await ready();
+    const button = await within(section("Backup and restore")).findByRole("button", { name: "Open folder" });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    await waitFor(() => expect(calls.vault_folder_open).toHaveLength(1));
+  });
+
+  it("says so when the folder cannot be opened", async () => {
+    const user = userEvent.setup();
+    renderSettings({ extra: { vault_folder_open: () => { throw mockError("unavailable", "the program could not be started"); } } });
+    await ready();
+    await user.click(await within(section("Backup and restore")).findByRole("button", { name: "Open folder" }));
+    expect(await screen.findByText("Cannot open the folder")).toBeInTheDocument();
+  });
+
+  it("does not offer the vault folder when the vault is on a server", async () => {
+    const calls: unknown[] = [];
+    renderApp({ state: "unlocked", path: "/settings", remote: true, handlers: { ...createHandlers, ...handlers, vault_folder_open: (args) => { calls.push(args); return null; } } });
+    await screen.findByRole("heading", { level: 2, name: "Backup and restore" });
+    expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
+    expect(calls).toEqual([]);
+  });
+
   it("opens the CSV import and export dialogs from the backup section", async () => {
     const user = userEvent.setup();
     renderSettings({ extra: { workspace_list: () => [{ id: "ws-shop", slug: "shop", name: "Shop", description: "", aliases: [], item_count: 0 }] } });

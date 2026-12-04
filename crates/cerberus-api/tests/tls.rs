@@ -137,6 +137,11 @@ async fn ca_export_has_pem_pin_and_fingerprint() {
         32
     );
     assert_eq!(export.cert_sha256_hex.len(), 64);
+    assert!(
+        export.name.starts_with("Cerberus Local CA "),
+        "{}",
+        export.name
+    );
     fx.stop().await;
 }
 

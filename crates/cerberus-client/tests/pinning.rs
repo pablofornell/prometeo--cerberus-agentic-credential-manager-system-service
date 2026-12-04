@@ -156,6 +156,12 @@ async fn a_ca_file_of_another_ca_does_not_trust_the_server() {
             && text.contains("update the pin"),
         "{text}"
     );
+    // It names the CA the server sent, and its pin, not the CA of the file.
+    assert!(
+        text.contains(&format!("'{}'", pki.export.name)) && text.contains(&pki.export.pin),
+        "{text}"
+    );
+    assert!(!text.contains(&other.export.name), "{text}");
 }
 
 #[tokio::test]

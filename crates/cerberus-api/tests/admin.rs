@@ -293,7 +293,7 @@ async fn g03_the_device_alone_opens_hello_and_the_two_pre_session_commands() {
     assert_eq!(body["admin_protocol"], 1);
     assert_eq!(body["vault_state"], "unlocked");
     assert_eq!(body["server_version"], cerberus_api::VERSION);
-    assert_eq!(body["remote_commands"].as_array().map(Vec::len), Some(25));
+    assert_eq!(body["remote_commands"].as_array().map(Vec::len), Some(26));
     let status = rpc(&admin, "vault_status", None, &json!({})).await;
     assert_eq!(status.status, 200);
     assert_eq!(status.json()["state"], "unlocked");

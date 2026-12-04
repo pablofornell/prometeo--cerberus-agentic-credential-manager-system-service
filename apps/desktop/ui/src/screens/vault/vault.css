@@ -43,6 +43,8 @@ main.content:has(> .vb-browser) { padding: 0; gap: 0; }
 .vb-toolbar .seg { position: absolute; right: 20px; top: calc(100% + 7px); z-index: 1; }
 .vb-count { display: flex; align-items: center; min-height: 50px; padding: 0 172px 0 var(--s-4); font-size: var(--t-body-sm-size); color: var(--c-text-muted); font-variant-numeric: tabular-nums; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
 
+.vb-count-actions { margin-left: auto; display: flex; gap: var(--s-1); }
+
 /* Rows: the selection is a faint fill and an inset 2 px rule from app.css (no size change); prod keeps a red edge. */
 .vb-items > li:focus-visible, .vb-tiles > li:focus-visible { outline: 2px solid var(--c-focus-ring); outline-offset: -2px; }
 .vb-items > li { align-items: flex-start; }

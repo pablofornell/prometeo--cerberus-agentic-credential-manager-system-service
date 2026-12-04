@@ -71,6 +71,19 @@ pub async fn workspace_put(
         .into())
 }
 
+/// `workspace_delete`: operator. A workspace that still holds items gives `conflict`.
+///
+/// # Errors
+/// `validation_failed` for a bad ID, or a core error.
+pub async fn workspace_delete(
+    core: &VaultService,
+    ctx: &OperatorContext,
+    workspace: String,
+) -> IpcResult<()> {
+    core.delete_workspace(ctx, id("id", &workspace)?).await?;
+    Ok(())
+}
+
 /// `item_list`.
 ///
 /// # Errors

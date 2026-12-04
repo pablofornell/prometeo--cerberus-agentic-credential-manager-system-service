@@ -21,6 +21,7 @@ const PHRASE: &str = "correct horse battery staple jumbo violet";
 struct FakeShell {
     clipboard: Mutex<Option<String>>,
     pick: Mutex<Option<std::path::PathBuf>>,
+    launched: Mutex<Vec<(std::path::PathBuf, Vec<String>)>>,
 }
 
 impl Shell for FakeShell {
@@ -45,6 +46,13 @@ impl Shell for FakeShell {
         Ok(())
     }
     fn set_content_protection(&self, _enabled: bool) {}
+    fn launch(&self, program: &std::path::Path, args: &[String]) -> IpcResult<()> {
+        self.launched
+            .lock()
+            .unwrap()
+            .push((program.to_path_buf(), args.to_vec()));
+        Ok(())
+    }
 }
 
 struct Fixture {
@@ -132,6 +140,56 @@ async fn workspace(f: &Fixture) -> String {
         .await
         .expect("workspace")
         .id
+}
+
+#[tokio::test]
+async fn a_workspace_is_renamed_and_deleted_only_when_empty() {
+    let f = fixture().await;
+    create_vault(&f).await;
+    let ws = workspace(&f).await;
+    let rename = |slug: &str, name: &str| {
+        serde_json::from_value(
+            json!({ "slug": slug, "name": name, "description": "", "aliases": [] }),
+        )
+        .expect("ws")
+    };
+    let renamed = ops::workspace_put(
+        &f.state,
+        MAIN,
+        Some(ws.clone()),
+        rename("shop-web", "Shop web"),
+    )
+    .await
+    .expect("rename");
+    assert_eq!(
+        (renamed.id.as_str(), renamed.slug.as_str()),
+        (ws.as_str(), "shop-web")
+    );
+    let item = ops::item_create(&f.state, MAIN, note_input(&ws, "Note", "text"))
+        .await
+        .expect("item")
+        .summary
+        .id;
+    assert_eq!(
+        code(ops::workspace_delete(&f.state, MAIN, ws.clone()).await),
+        "conflict"
+    );
+    assert_eq!(
+        code(ops::workspace_delete(&f.state, "evil", ws.clone()).await),
+        "window_not_allowed"
+    );
+    ops::item_delete(&f.state, MAIN, item)
+        .await
+        .expect("item_delete");
+    ops::workspace_delete(&f.state, MAIN, ws.clone())
+        .await
+        .expect("workspace_delete");
+    assert!(
+        ops::workspace_list(&f.state, MAIN)
+            .await
+            .expect("list")
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -375,6 +433,38 @@ async fn lock_drops_one_time_values_and_the_files_check_refuses_bad_paths() {
 }
 
 #[tokio::test]
+async fn the_vault_folder_is_shown_and_opened_only_when_the_vault_is_open() {
+    let f = fixture().await;
+    assert!(
+        ops::vault_folder_open(&f.state, MAIN).await.is_err(),
+        "a locked or missing vault does not open the folder"
+    );
+    create_vault(&f).await;
+    let folder = f._dir.path().display().to_string();
+    let view = ops::settings_get(&f.state, MAIN).await.expect("get");
+    assert_eq!(view.values["vault_folder"], json!(folder));
+    assert_eq!(
+        code(ops::vault_folder_open(&f.state, APPROVAL).await),
+        "window_not_allowed"
+    );
+    assert!(f.shell.launched.lock().unwrap().is_empty());
+    ops::vault_folder_open(&f.state, MAIN).await.expect("open");
+    let launched = f.shell.launched.lock().unwrap().clone();
+    assert_eq!(launched.len(), 1);
+    assert_eq!(launched[0].1, [folder]);
+    let program = launched[0]
+        .0
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        ["xdg-open", "open", "explorer.exe"].contains(&program.as_str()),
+        "the file manager of the system, not another program: {program}"
+    );
+}
+
+#[tokio::test]
 async fn settings_include_desktop_keys_and_validate_types() {
     let f = fixture().await;
     create_vault(&f).await;
@@ -575,6 +665,81 @@ async fn vault_create_starts_the_https_server() {
             .starts_with("CRK1")
     );
     f.state.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_leaf_of_another_vault_is_never_served_and_is_made_again_at_unlock() {
+    use cerberus_api::TlsPaths;
+    use cerberus_api::tls::{LocalCa, leaf_issued_by, leaf_names, write_ca_cert, write_leaf};
+    let f = fixture().await;
+    ops::vault_create(
+        &f.state,
+        MAIN,
+        "owner".to_owned(),
+        Secret::new(PHRASE.to_owned()),
+        serde_json::from_value(json!({ "m_cost_kib": 19456, "t_cost": 1, "p_cost": 1 }))
+            .expect("kdf"),
+        Vec::new(),
+    )
+    .await
+    .expect("create");
+    f.state.shutdown().await;
+
+    // The data folder now holds the leaf (and the CA file) of another vault, as after a copy of an old folder.
+    let tls = TlsPaths::in_data_dir(f._dir.path());
+    let now = cerberus_types::Clock::now(&f.clock);
+    let other = LocalCa::create(&cerberus_types::VaultId::generate(), now).expect("other CA");
+    write_leaf(
+        &tls,
+        &other.issue_leaf(&leaf_names(&[]), now).expect("leaf"),
+    )
+    .expect("write leaf");
+    write_ca_cert(&tls, other.cert_der()).expect("write CA");
+
+    let state = DesktopState::open(
+        AppPaths::new(f._dir.path().to_path_buf()),
+        f.shell.clone(),
+        StateOptions {
+            clipboard_ttl: Duration::from_millis(150),
+            clock: Some(Arc::new(f.clock.clone())),
+        },
+    )
+    .await
+    .expect("open");
+    // Locked: the CA key is sealed, so the foreign leaf stays on disk and is not served.
+    assert!(leaf_issued_by(&tls, other.cert_der()));
+    let id = ops::vault_list_operators(&state, MAIN)
+        .await
+        .expect("operators")[0]
+        .id
+        .clone();
+    ops::vault_unlock(&state, MAIN, id, Secret::new(PHRASE.into()))
+        .await
+        .expect("unlock");
+    // Before the unlock event is handled, the server of the foreign leaf is not running.
+    let before = ops::network_status(&state, MAIN).await.expect("network");
+    assert!(!before.listening);
+    assert!(
+        before
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("another vault")),
+        "{before:?}"
+    );
+    // What the event pump of the app does on `Unlocked`.
+    state.after_unlock().await;
+    let view = ops::network_status(&state, MAIN).await.expect("network");
+    assert!(view.listening, "server error: {:?}", view.error);
+    assert!(view.error.is_none());
+    assert!(
+        view.ca_name.starts_with("Cerberus Local CA "),
+        "{}",
+        view.ca_name
+    );
+    let own = state.core().expect("core").tls_ca_cert().await.expect("CA");
+    assert!(leaf_issued_by(&tls, &own), "the leaf is of this vault now");
+    assert_eq!(std::fs::read(&tls.ca_cert_der).expect("CA file"), own);
+    state.shutdown().await;
 }
 
 #[tokio::test]

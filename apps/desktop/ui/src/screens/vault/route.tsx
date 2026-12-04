@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ItemSummaryView_Serialize as Item } from "../../bindings";
+import type { ItemSummaryView_Serialize as Item, WorkspaceView } from "../../bindings";
 import { useScreenT } from "../../i18n";
 import { isLockError } from "../../ipc/client";
 import { useOperators } from "../../ipc/queries";
@@ -7,11 +7,12 @@ import { useHashQuery } from "../../shell/location";
 import { PageActions } from "../../shell/PageActions";
 import { LockedState } from "../../shell/LockedState";
 import { useCan } from "../../state/session";
-import { Button, EmptyState, ErrorState, Icon, Input, Select, SegmentedControl, Skeleton } from "../../ui";
+import { Button, EmptyState, ErrorState, Icon, Input, Select, SegmentedControl, Skeleton, type MenuEntry } from "../../ui";
 import "./vault.css";
 import { Facets } from "./Facets";
 import { applyFilters, categoryFacets, hasActiveFilters, NO_FILTERS, roleOptions, tagFacets, workspaceCounts, type Filters } from "./filters";
 import { DeleteItemDialog } from "./DeleteItemDialog";
+import { DeleteWorkspaceDialog } from "./DeleteWorkspaceDialog";
 import { ItemDrawer } from "./ItemDrawer";
 import { ItemList } from "./ItemList";
 import { useItemMenu } from "./itemMenu";
@@ -56,6 +57,9 @@ export default function VaultScreen() {
   const [view, setViewState] = useState<View>(loadView);
   const [selectedId, setSelectedId] = useState<string | null>(() => hashQuery.get("item") ?? peekSelection());
   const [wsOpen, setWsOpen] = useState(false);
+  // The workspace to rename or delete, by ID: the dialogs read its current counts from the list.
+  const [renamingWs, setRenamingWs] = useState<string | null>(null);
+  const [deletingWs, setDeletingWs] = useState<string | null>(null);
   // The item the context menu asked to delete. Its confirm dialog is the one of the drawer.
   const [deleting, setDeleting] = useState<Item | null>(null);
   const query = useDebounced(filters.q.trim(), 200);
@@ -81,6 +85,13 @@ export default function VaultScreen() {
   const agentNames = useMemo(() => new Map((agents.data ?? []).map((a) => [a.id, a.name])), [agents.data]);
   const operatorNames = useMemo(() => new Map((operators.data ?? []).map((o) => [o.id, o.label])), [operators.data]);
   const wsList = workspaces.data ?? [];
+  const selectedWs = wsList.find((w) => w.slug === filters.workspace) ?? null;
+  const renaming = wsList.find((w) => w.id === renamingWs) ?? null;
+  const deletingWorkspace = wsList.find((w) => w.id === deletingWs) ?? null;
+  const workspaceMenu = (ws: WorkspaceView): MenuEntry[] => [
+    { id: "rename", label: tr("ws.actions.rename"), icon: "edit", onSelect: () => setRenamingWs(ws.id) },
+    { id: "delete", label: tr("ws.actions.delete"), icon: "trash", danger: true, onSelect: () => setDeletingWs(ws.id) },
+  ];
   const itemMenu = useItemMenu({
     canEdit: canWrite,
     canReveal,
@@ -114,8 +125,9 @@ export default function VaultScreen() {
     return <ErrorState as="h2" action={tr("error.action")} error={items.error} onRetry={() => void items.refetch()} retrying={items.isFetching} />;
   }
 
-  if (all.length === 0 && !hasActiveFilters(filters)) {
-    const noWorkspace = !workspaces.isPending && wsList.length === 0;
+  // A vault with workspaces but no items still shows the browser, so its workspaces can be renamed and deleted.
+  const noWorkspace = !workspaces.isPending && wsList.length === 0;
+  if (all.length === 0 && !hasActiveFilters(filters) && (workspaces.isPending || noWorkspace)) {
     return (
       <>
         <PageActions>{renderSlots(TOP_BAR_SLOTS, slotContext)}</PageActions>
@@ -158,6 +170,7 @@ export default function VaultScreen() {
         onChange={patch}
         canAddWorkspace={canWrite}
         onAddWorkspace={() => setWsOpen(true)}
+        workspaceMenu={canWrite ? workspaceMenu : undefined}
       />
 
       <section className="vb-listcol" aria-label={tr("list.label")}>
@@ -208,10 +221,22 @@ export default function VaultScreen() {
             ]}
           />
         </div>
-        <div className="vb-count" role="status">
-          {countLine}
+        <div className="vb-count">
+          <span role="status">{countLine}</span>
+          {canWrite && selectedWs && (
+            <span className="vb-count-actions">
+              <Button size="sm" variant="ghost" icon="edit" aria-label={`${tr("ws.actions.rename")} ${selectedWs.slug}`} onClick={() => setRenamingWs(selectedWs.id)}>
+                {tr("ws.actions.rename")}
+              </Button>
+              <Button size="sm" variant="danger-ghost" icon="trash" aria-label={`${tr("ws.actions.delete")} ${selectedWs.slug}`} onClick={() => setDeletingWs(selectedWs.id)}>
+                {tr("ws.actions.delete")}
+              </Button>
+            </span>
+          )}
         </div>
-        {total === 0 ? (
+        {all.length === 0 ? (
+          <EmptyState as="h2" title={tr("empty.title")} body={tr("empty.body")} action={renderSlots(EMPTY_STATE_SLOTS, slotContext)} />
+        ) : total === 0 ? (
           <EmptyState
             as="h2"
             icon="search"
@@ -236,6 +261,29 @@ export default function VaultScreen() {
 
       <ItemDrawer item={selected} canEdit={canWrite} canReveal={canReveal} agentNames={agentNames} operatorNames={operatorNames} onClose={() => setSelectedId(null)} />
       <WorkspaceDialog open={wsOpen} onOpenChange={setWsOpen} onCreated={(ws) => patch({ workspace: ws.slug })} />
+      {renaming && (
+        <WorkspaceDialog
+          key={renaming.id}
+          workspace={renaming}
+          open
+          onOpenChange={(open) => !open && setRenamingWs(null)}
+          // The filter names the workspace by slug: follow the rename.
+          onRenamed={(ws, oldSlug) => {
+            if (filters.workspace === oldSlug) patch({ workspace: ws.slug });
+          }}
+        />
+      )}
+      {deletingWorkspace && (
+        <DeleteWorkspaceDialog
+          workspace={deletingWorkspace}
+          open
+          onOpenChange={(open) => !open && setDeletingWs(null)}
+          onDeleted={() => {
+            setDeletingWs(null);
+            if (filters.workspace === deletingWorkspace.slug) patch({ workspace: null });
+          }}
+        />
+      )}
       {deleting && (
         <DeleteItemDialog
           item={deleting}

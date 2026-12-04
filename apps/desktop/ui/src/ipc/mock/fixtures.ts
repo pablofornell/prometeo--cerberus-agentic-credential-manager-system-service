@@ -220,6 +220,7 @@ export const fixtureSettings = (): Record<string, Value> => ({
   autostart: false,
   content_protection: false,
   rustdesk_path: null,
+  vault_folder: "/home/demo/.local/share/cerberus",
 });
 
 export const LOCAL_CA_PIN = "sha256/DEMOPINDEMOPINDEMOPINDEMOPIN0000000000000=";
@@ -231,6 +232,7 @@ export const fixtureNetwork = (): NetworkView_Serialize => ({
   error: null,
   pin: LOCAL_CA_PIN,
   ca_fingerprint: "3f9a1c0be2d74a86915c7de0b4a2f61d8c53e97a0b1d4f26c8e5a39b70d1e4f2",
+  ca_name: "Cerberus Local CA 9037fcb1",
   leaf_not_after: secondsFromNow((scenario() === "cert-soon" ? 12 : 81) * DAY),
   custom_cert: false,
   mtls_required: false,
@@ -242,7 +244,7 @@ export const fixtureNetwork = (): NetworkView_Serialize => ({
  *  `remote_status`; the UI never keeps its own copy. */
 export const MOCK_REMOTE_COMMANDS = [
   "vault_status", "vault_list_operators", "vault_unlock", "vault_lock", "vault_panic", "ui_activity",
-  "workspace_list", "workspace_put", "item_list", "item_get", "item_create", "item_update", "item_delete",
+  "workspace_list", "workspace_put", "workspace_delete", "item_list", "item_get", "item_create", "item_update", "item_delete",
   "item_reveal", "item_totp_preview", "agent_list", "grant_list", "grant_put", "grant_delete", "request_list_pending",
   "request_approve", "request_deny", "lease_list", "lease_revoke", "audit_query",
 ] as const;

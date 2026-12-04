@@ -32,6 +32,9 @@ export const useVersions = (id: string, enabled: boolean) =>
 /** Agents' names for the "exposed to" line. */
 export const useAgentNames = () => useIpcQuery(qk.agents(), () => ipc.agentList());
 
+/** Every grant of every agent. The workspace delete dialog counts the ones that name the workspace. */
+export const useAllGrants = (enabled: boolean) => useIpcQuery(["grants", "all"], () => ipc.grantList(null), { enabled });
+
 /** Exposure changes with leases: refresh the details of the open item. */
 export function useExposureRefresh(): void {
   const queryClient = useQueryClient();

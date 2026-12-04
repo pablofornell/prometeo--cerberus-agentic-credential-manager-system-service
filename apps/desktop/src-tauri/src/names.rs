@@ -2,7 +2,7 @@
 // permissions) and by the crate (`guard.rs`), so it has no `use` and no docs lint here.
 
 /// Every IPC command, in the order of `docs/interfaces.md` section 9, then the added ones.
-pub const ALL_COMMANDS: [&str; 94] = [
+pub const ALL_COMMANDS: [&str; 95] = [
     "vault_status",
     "vault_list_operators",
     "vault_create",
@@ -64,6 +64,7 @@ pub const ALL_COMMANDS: [&str; 94] = [
     "tls_load_custom",
     "tls_use_local_ca",
     "backup_create",
+    "vault_folder_open",
     "backup_restore",
     "csv_preview",
     "csv_import",

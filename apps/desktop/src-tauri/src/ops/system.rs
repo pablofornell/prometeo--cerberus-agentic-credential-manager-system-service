@@ -1,6 +1,7 @@
 //! Commands of the audit log, settings, network, backup, import and activity.
 
 use std::net::IpAddr;
+use std::path::PathBuf;
 
 use cerberus_admin::handlers;
 use cerberus_api::tls::{CustomCertError, store_custom_cert};
@@ -19,6 +20,8 @@ use crate::state::DesktopState;
 pub const AUTOSTART_KEY: &str = "autostart";
 /// Content protection key.
 pub const CONTENT_PROTECTION_KEY: &str = "content_protection";
+/// Read-only key of the settings view: the folder that holds the vault file, shown in the settings.
+pub const VAULT_FOLDER_KEY: &str = "vault_folder";
 
 /// `audit_query`.
 pub async fn audit_query(
@@ -68,7 +71,39 @@ async fn settings_view(state: &DesktopState) -> IpcResult<SettingsView> {
             Value::String(path.display().to_string())
         }),
     );
+    view.values.insert(
+        VAULT_FOLDER_KEY.to_owned(),
+        Value::String(state.inner.paths.data_dir.display().to_string()),
+    );
     Ok(view)
+}
+
+/// The program that shows a folder in the file manager of this system: Explorer (from
+/// `%SystemRoot%`), Finder (`open`) or the default file manager of the desktop (`xdg-open`).
+fn folder_opener() -> PathBuf {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        root.join("explorer.exe")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/usr/bin/open")
+    } else {
+        PathBuf::from("xdg-open")
+    }
+}
+
+/// `vault_folder_open`: shows the folder of the vault file in the file manager. Any role. It takes
+/// no path: only this folder can be opened, so the UI cannot open anything else. Local only (in
+/// remote mode the vault is not on this computer).
+pub async fn vault_folder_open(state: &DesktopState, window: &str) -> IpcResult<()> {
+    check(window, "vault_folder_open")?;
+    let (core, ctx) = state.operator().await?;
+    core.authorize_role(&ctx, CoreRole::Viewer).await?;
+    let folder = state.inner.paths.data_dir.clone();
+    state
+        .inner
+        .shell
+        .launch(&folder_opener(), &[folder.display().to_string()])
 }
 
 /// `settings_set`: one key at a time. `autostart`, `content_protection` and `rustdesk_path` are

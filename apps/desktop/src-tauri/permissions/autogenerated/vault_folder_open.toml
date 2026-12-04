@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vault-folder-open"
+description = "Enables the vault_folder_open command without any pre-configured scope."
+commands.allow = ["vault_folder_open"]
+
+[[permission]]
+identifier = "deny-vault-folder-open"
+description = "Denies the vault_folder_open command without any pre-configured scope."
+commands.deny = ["vault_folder_open"]

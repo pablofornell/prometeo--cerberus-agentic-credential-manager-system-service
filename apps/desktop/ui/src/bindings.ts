@@ -81,6 +81,7 @@ export const commands = {
 	tlsLoadCustom: (chainPath: string, keyPath: string, options?: InvokeOptions) => typedError<NetworkView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("tls_load_custom", { chainPath, keyPath }, options)),
 	tlsUseLocalCa: (options?: InvokeOptions) => typedError<NetworkView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("tls_use_local_ca", undefined, options)),
 	backupCreate: (dest: string, options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("backup_create", { dest }, options)),
+	vaultFolderOpen: (options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("vault_folder_open", undefined, options)),
 	backupRestore: (src: string, unlock: RestoreUnlockInput, options?: InvokeOptions) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("backup_restore", { src, unlock }, options)),
 	csvPreview: (request: CsvImportRequest_Deserialize, options?: InvokeOptions) => typedError<ImportPreviewView_Serialize, IpcError_Serialize>(__TAURI_INVOKE("csv_preview", { request }, options)),
 	csvImport: (request: CsvImportRequest_Deserialize, options?: InvokeOptions) => typedError<ImportReport, IpcError_Serialize>(__TAURI_INVOKE("csv_import", { request }, options)),
@@ -1381,6 +1382,12 @@ export type NetworkView_Deserialize = {
 	pin: string,
 	/**  SHA-256 of the top certificate of the active chain (the local CA, or the custom chain), in hex. */
 	ca_fingerprint: string,
+	/**
+	 *  The name (common name) of the top certificate of the active chain, for example
+	 *  `Cerberus Local CA 9037fcb1`. A client that fails the handshake names the CA it was given, so a
+	 *  person can see which CA a CA file, a pin and a server belong to.
+	 */
+	ca_name?: string,
 	/**  End of validity of the served leaf certificate (the custom one when `custom_cert` is true). */
 	leaf_not_after?: string | null,
 	/**  True when the owner custom certificate is in use instead of the local CA. */
@@ -1406,6 +1413,12 @@ export type NetworkView_Serialize = {
 	pin: string,
 	/**  SHA-256 of the top certificate of the active chain (the local CA, or the custom chain), in hex. */
 	ca_fingerprint: string,
+	/**
+	 *  The name (common name) of the top certificate of the active chain, for example
+	 *  `Cerberus Local CA 9037fcb1`. A client that fails the handshake names the CA it was given, so a
+	 *  person can see which CA a CA file, a pin and a server belong to.
+	 */
+	ca_name: string,
 	/**  End of validity of the served leaf certificate (the custom one when `custom_cert` is true). */
 	leaf_not_after: string | null,
 	/**  True when the owner custom certificate is in use instead of the local CA. */

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { Value } from "../../bindings";
 import { useScreenT } from "../../i18n";
 import { ipc, isIpcFailure, type UiError } from "../../ipc/client";
 import { pickSavePath } from "../../ipc/dialogs";
@@ -10,7 +11,7 @@ import type { Can } from "./SecuritySection";
 import { backupName } from "./files";
 import { messages } from "./messages";
 
-export function BackupSection({ can }: { can: Can }) {
+export function BackupSection({ can, values }: { can: Can; values: Record<string, Value> }) {
   const t = useScreenT(messages);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -32,6 +33,15 @@ export function BackupSection({ can }: { can: Can }) {
     }
   };
 
+  const folder = typeof values.vault_folder === "string" ? values.vault_folder : null;
+  const openFolder = async () => {
+    try {
+      await ipc.vaultFolderOpen();
+    } catch (failure) {
+      toast.push({ tone: "error", title: t("bk.folder.fail"), detail: isIpcFailure(failure) ? errorText(failure.error) : undefined });
+    }
+  };
+
   return (
     <section id="backup" aria-labelledby="bk-h" className="settings-section" data-section="backup">
       <SectionHead id="bk-h" icon="hardDrive" title={t("bk.title")} description={t("section.bk.desc")} />
@@ -45,6 +55,20 @@ export function BackupSection({ can }: { can: Can }) {
           {t("bk.create")}
         </Button>
       </Setting>
+      {folder && (
+        <Setting
+          label={t("bk.folder.label")}
+          description={
+            <>
+              {t("bk.folder.desc")} <span className="fp">{folder}</span>
+            </>
+          }
+        >
+          <Button size="sm" icon="vault" onClick={() => void openFolder()}>
+            {t("bk.folder.open")}
+          </Button>
+        </Setting>
+      )}
       <Setting label={t("csv.import.label")} description={t("csv.import.desc")} operatorOnly={!can.operator}>
         <ImportButton size="sm" disabled={!can.operator} />
       </Setting>

@@ -99,6 +99,11 @@ export function AgentPromptPanel({ agent, className }: Props) {
       }
     >
       <p className="small secondary prompt-intro">{s("prompt.intro")}</p>
+      {connection.serverDown !== null && (
+        <Notice tone="warn" title={s("prompt.serverDown")}>
+          {connection.serverDown || null}
+        </Notice>
+      )}
       {body()}
     </Panel>
   );

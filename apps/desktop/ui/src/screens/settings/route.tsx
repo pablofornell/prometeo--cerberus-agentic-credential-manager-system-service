@@ -151,7 +151,7 @@ export default function SettingsScreen() {
           onSet={onSet}
         />
         <AppearanceSection />
-        <BackupSection can={can} />
+        <BackupSection can={can} values={values} />
         <AboutSection status={status.data} />
         {saveError && (
           <div role="alert" className="save-error">

@@ -164,6 +164,7 @@ export const messages = defineMessages({
   "prompt.loading": "Loading the server address",
   "prompt.action": "load the server address",
   "prompt.noPin": "The CA pin of this server is not known, so the prompt cannot be made.",
+  "prompt.serverDown": "The server of this vault is not running, so agents cannot connect to it. If another Cerberus program uses the same port, agents reach that one, and the CA file and pin below do not fit it.",
   "prompt.dialog.copy": "Copy setup prompt",
   "prompt.dialog.hint": "Paste the prompt into the agent. It tells the agent how to connect and where to read this token. It holds no token.",
 

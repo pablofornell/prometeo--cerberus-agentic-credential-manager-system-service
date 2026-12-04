@@ -4,7 +4,7 @@ import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { mockError } from "../../ipc/mock/core";
 import { renderApp } from "../../test/renderApp";
-import { FAKE_TOKEN, LOCAL_CA_PIN, MOCK_PROFILE, fixtureAgents } from "../../ipc/mock/fixtures";
+import { FAKE_TOKEN, LOCAL_CA_PIN, MOCK_PROFILE, fixtureAgents, fixtureNetwork } from "../../ipc/mock/fixtures";
 import { recordedHandlers } from "./testkit";
 
 const dialogs = vi.hoisted(() => ({ pickDirectory: vi.fn<() => Promise<string | null>>() }));
@@ -388,6 +388,24 @@ describe("Agents screen: agent setup prompt", () => {
     expect(await promptText()).toContain(`${MOCK_PROFILE.url}/vaults/work/mcp`);
     await user.click(zone.getByRole("tab", { name: "CLI and scripts" }));
     expect(await promptText()).toContain("export CERBERUS_VAULT=work");
+  });
+
+  it("names the CA in the prompt, and warns when the server of this vault is not running", async () => {
+    const { handlers } = recordedHandlers({
+      network_status: () => ({ ...fixtureNetwork(), listening: false, error: "address in use (port 7373)" }),
+    });
+    renderApp({ path: "/agents", handlers });
+    const zone = within(await screen.findByRole("region", { name: "Agent setup prompt" }));
+    expect(await promptText()).toContain("- CA: Cerberus Local CA 9037fcb1");
+    expect(zone.getByText(/The server of this vault is not running/)).toBeInTheDocument();
+    expect(zone.getByText(/address in use \(port 7373\)/)).toBeInTheDocument();
+  });
+
+  it("shows no server warning while the server runs", async () => {
+    const { handlers } = recordedHandlers();
+    renderApp({ path: "/agents", handlers });
+    await promptText();
+    expect(screen.queryByText(/The server of this vault is not running/)).toBeNull();
   });
 
   it("shows an error with a retry when the address cannot be read", async () => {

@@ -124,6 +124,7 @@ export function ConnectGuide({ open, onOpenChange }: Props) {
         {net.custom_cert && <p className="status warn">{m("connect.custom")}</p>}
         <div className="facts-grid">
           <Fact label={m("connect.server")} value={url} />
+          {net.ca_name ? <Fact label={m("connect.caName")} value={net.ca_name} /> : null}
           <Fact label={m("connect.fingerprint")} value={net.ca_fingerprint} />
           <Fact label={m("connect.pin")} value={net.pin} />
         </div>

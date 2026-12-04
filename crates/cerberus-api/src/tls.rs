@@ -106,6 +106,9 @@ pub struct CaExport {
     pub pin: String,
     /// Lower-case hex SHA-256 of the CA certificate.
     pub cert_sha256_hex: String,
+    /// The common name of the CA (`Cerberus Local CA <vault short ID>`), or its whole subject when it has no common
+    /// name. People compare it with the issuer that a client names when the handshake fails.
+    pub name: String,
 }
 
 impl CaExport {
@@ -118,6 +121,7 @@ impl CaExport {
             pem: pem("CERTIFICATE", cert_der),
             pin: spki_pin(cert_der)?,
             cert_sha256_hex: hex(&Sha256::digest(cert_der)),
+            name: cert_name(cert_der)?,
         })
     }
 }
@@ -357,6 +361,17 @@ pub fn spki_pin(cert_der: &[u8]) -> Result<String, ServerError> {
     let (_, cert) = X509Certificate::from_der(cert_der).map_err(cert_error)?;
     let digest = Sha256::digest(cert.tbs_certificate.subject_pki.raw);
     Ok(format!("sha256/{}", BASE64.encode(&digest)))
+}
+
+/// The common name of the subject of a certificate, or the whole subject when it has none.
+fn cert_name(cert_der: &[u8]) -> Result<String, ServerError> {
+    let (_, cert) = X509Certificate::from_der(cert_der).map_err(cert_error)?;
+    let subject = cert.subject();
+    Ok(subject
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok())
+        .map_or_else(|| subject.to_string(), ToOwned::to_owned))
 }
 
 fn hex(bytes: &[u8]) -> String {

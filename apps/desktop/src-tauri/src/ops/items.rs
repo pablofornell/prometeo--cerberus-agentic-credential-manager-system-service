@@ -45,8 +45,7 @@ pub async fn workspace_delete(
 ) -> IpcResult<()> {
     check(window, "workspace_delete")?;
     let (core, ctx) = state.operator().await?;
-    core.delete_workspace(&ctx, id("id", &workspace)?).await?;
-    Ok(())
+    handlers::workspace_delete(&core, &ctx, workspace).await
 }
 
 /// `item_list`.

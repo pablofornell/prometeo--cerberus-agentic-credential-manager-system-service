@@ -117,13 +117,13 @@ a device that the owner enrolled, and only after the person types an operator pa
 | `POST /admin/v1/rpc/{command}` | device (+ session, except the two pre-session commands) | Runs one allowlisted IPC command. Body = the IPC arguments as a JSON object with the Rust (snake_case) argument names. Answer = the IPC result DTO, the same JSON the webview gets today. |
 | `GET /admin/v1/events` | device + session | Server-sent events: the same typed UI events as the desktop pump emits (`VaultStateChanged`, `AccessRequestCreated`, `AccessRequestResolved`, `AgentActivity`, `LeaseChanged`, `AutolockTick`, `MassReadAlert`, `HeaderMismatch`, `IntegrityAlert`, `PendingCountChanged`). |
 
-The MVP allowlist (25 commands; one constant shared by server and desktop):
+The MVP allowlist (26 commands; one constant shared by server and desktop):
 
 | Gate | Commands |
 |---|---|
 | Pre-session (device only) | `vault_status`, `vault_list_operators` |
 | Opens a session (route `POST /admin/v1/session`, never through `rpc`) | `vault_unlock` |
-| Session | `vault_lock`, `vault_panic`, `ui_activity` (session keep-alive), `workspace_list`, `workspace_put`, `item_list`, `item_get`, `item_create`, `item_update`, `item_delete`, `item_reveal`, `item_totp_preview`, `agent_list`, `grant_list`, `grant_put`, `grant_delete`, `request_list_pending`, `request_approve`, `request_deny`, `lease_list`, `lease_revoke`, `audit_query` |
+| Session | `vault_lock`, `vault_panic`, `ui_activity` (session keep-alive), `workspace_list`, `workspace_put`, `workspace_delete`, `item_list`, `item_get`, `item_create`, `item_update`, `item_delete`, `item_reveal`, `item_totp_preview`, `agent_list`, `grant_list`, `grant_put`, `grant_delete`, `request_list_pending`, `request_approve`, `request_deny`, `lease_list`, `lease_revoke`, `audit_query` |
 
 Rules:
 1. The wire contract **is** the IPC contract: same command names, same argument names, same DTOs
@@ -198,7 +198,7 @@ Rules:
    unchanged (all are on the allowlist).
 7. **Local-only, disabled in remote mode** (`remote_unsupported`, and the UI hides or greys them with the text "Not
    available for a remote server"): `vault_create`, `vault_unlock_recovery`, `vault_recover_stranded`, `phrase_change`,
-   `recovery_rotate`, operator management, `workspace_delete`, `item_versions`, `item_restore_version`,
+   `recovery_rotate`, operator management, `item_versions`, `item_restore_version`,
    `clipboard_copy_secret`, `clipboard_copy_once`, `password_generate`, `ssh_key_generate`, `ssh_key_import`, agent
    create, update, status, keys, client certificates and snippets, `policy_simulate`, `lease_revoke_all`,
    `audit_verify`, `audit_export`, `settings_get`, `settings_set`, network and TLS settings, backup and restore, CSV

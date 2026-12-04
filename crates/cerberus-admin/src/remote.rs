@@ -18,7 +18,7 @@ pub enum Gate {
 }
 
 /// Number of commands on the remote allowlist.
-pub const REMOTE_COMMAND_COUNT: usize = 25;
+pub const REMOTE_COMMAND_COUNT: usize = 26;
 
 /// The remote allowlist. Every other IPC command is local only (`remote_unsupported`).
 pub const REMOTE_COMMANDS: [(&str, Gate); REMOTE_COMMAND_COUNT] = [
@@ -30,6 +30,7 @@ pub const REMOTE_COMMANDS: [(&str, Gate); REMOTE_COMMAND_COUNT] = [
     ("ui_activity", Gate::Session),
     ("workspace_list", Gate::Session),
     ("workspace_put", Gate::Session),
+    ("workspace_delete", Gate::Session),
     ("item_list", Gate::Session),
     ("item_get", Gate::Session),
     ("item_create", Gate::Session),
@@ -55,11 +56,12 @@ pub const REMOTE_COMMANDS: [(&str, Gate); REMOTE_COMMAND_COUNT] = [
 /// `request_list_pending`) do not count: the desktop also makes them in the background, after live events, so they
 /// must not keep an unattended desktop's session or the server's idle lock alive (DEC-RM-26). This is the local
 /// rule too, where only `ui_activity` and actions of the person count.
-pub const ACTIVITY_COMMANDS: [&str; 13] = [
+pub const ACTIVITY_COMMANDS: [&str; 14] = [
     "ui_activity",
     "vault_lock",
     "vault_panic",
     "workspace_put",
+    "workspace_delete",
     "item_create",
     "item_update",
     "item_delete",
@@ -99,7 +101,7 @@ mod tests {
         let count = |g: Gate| REMOTE_COMMANDS.iter().filter(|(_, x)| *x == g).count();
         assert_eq!(count(Gate::PreSession), 2);
         assert_eq!(count(Gate::OpensSession), 1);
-        assert_eq!(count(Gate::Session), 22);
+        assert_eq!(count(Gate::Session), 23);
         assert_eq!(gate("vault_unlock"), Some(Gate::OpensSession));
         assert_eq!(gate("vault_status"), Some(Gate::PreSession));
         assert_eq!(gate("item_reveal"), Some(Gate::Session));

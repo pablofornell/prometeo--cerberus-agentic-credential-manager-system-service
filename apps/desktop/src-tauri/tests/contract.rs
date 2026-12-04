@@ -87,6 +87,7 @@ fn every_documented_command_exists_and_nothing_is_undocumented_but_the_added_one
             "remote_vaults",
             "rustdesk_connect",
             "rustdesk_status",
+            "vault_folder_open",
             "vault_recover_stranded"
         ],
         "added commands"
@@ -221,7 +222,7 @@ fn remote_arm_matches_the_allowlist() {
     assert!(plain.is_subset(&all), "{plain:?}");
     assert_eq!(
         plain.len() + forwarded.len() + both.len(),
-        89,
+        90,
         "every `ipc!` command is counted"
     );
 }
